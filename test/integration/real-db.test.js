@@ -325,7 +325,7 @@ describe('PostgreSQL real: reserva, pago y auditoría', { skip: !enabled }, () =
       assert.ok(await IdempotencyKey.purgeOlderThan(24) >= 1);
     });
 
-    test('findPurchasesByEmail pagina, ordena y solo devuelve pagadas o transferencias avisadas', async () => {
+    test('findPurchases pagina, ordena y solo devuelve pagadas o transferencias avisadas', async () => {
       const email = `${crypto.randomUUID()}@example.test`;
       const productId = await createProduct({ stock: 50 });
       const userId = await createUser();
@@ -338,12 +338,14 @@ describe('PostgreSQL real: reserva, pago y auditoría', { skip: !enabled }, () =
       await place('transfer');
       await pool.query("UPDATE public.ventas SET payment_status = 'pagado' WHERE id = $1", [paid.orderIds[0]]);
       await pool.query("UPDATE public.ventas SET origin = 'wa_confirmado' WHERE id = $1", [notified.orderIds[0]]);
-      const all = await Order.findPurchasesByEmail(email.toUpperCase(), 10, 0);
+      const all = await Order.findPurchases('email', email.toUpperCase(), 10, 0);
       assert.equal(all.total, 2);
       assert.equal(all.rows.length, 2);
-      const page = await Order.findPurchasesByEmail(email, 1, 1);
+      const page = await Order.findPurchases('email', email, 1, 1);
       assert.equal(page.rows.length, 1);
       assert.equal(page.total, 2);
+      const mine = await Order.findPurchases('user', userId, 10, 0);
+      assert.equal(mine.total, 2, 'el dueño se resuelve por user_id');
     });
 
     test('expireStaleTransfers y conciliación de cerradas: consultas válidas y devuelven el stock', async () => {

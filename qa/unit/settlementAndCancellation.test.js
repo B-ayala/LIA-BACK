@@ -91,21 +91,51 @@ test('cancelación: precedencia paid > held > released', () => {
 test('mp-cancel: si una orden es ajena no se toca nada (forbidden)', async (t) => {
   stub(t, Order, {
     findByIds: async () => [
-      { id: ID_A, buyer_email: 'yo@x.com', payment_method: 'mp', payment_status: 'pendiente' },
-      { id: ID_B, buyer_email: 'otro@x.com', payment_method: 'mp', payment_status: 'pendiente' },
+      { id: ID_A, user_id: 'u-yo', payment_method: 'mp', payment_status: 'pendiente' },
+      { id: ID_B, user_id: 'u-otro', payment_method: 'mp', payment_status: 'pendiente' },
     ],
     findByIdsForUpdate: async () => { throw new Error('no debe abrir transacción'); },
   });
-  const result = await cancelMpPurchases({ email: 'yo@x.com', role: 'user' }, [ID_A, ID_B]);
+  const result = await cancelMpPurchases({ id: 'u-yo', role: 'user' }, [ID_A, ID_B]);
   assert.deepEqual(result, { forbidden: true });
 });
 
 test('mp-cancel: una venta ya pagada hace que el resultado sea paid', async (t) => {
   stub(t, Order, {
-    findByIds: async () => [{ id: ID_A, buyer_email: 'yo@x.com', payment_method: 'mp', payment_status: 'pagado' }],
+    findByIds: async () => [{ id: ID_A, user_id: 'u-yo', payment_method: 'mp', payment_status: 'pagado' }],
   });
-  const result = await cancelMpPurchases({ email: 'YO@x.com', role: 'user' }, [ID_A]);
+  const result = await cancelMpPurchases({ id: 'u-yo', role: 'user' }, [ID_A]);
   assert.deepEqual(result, { forbidden: false, outcome: 'paid' });
+});
+
+test('mp-cancel (N-001): sin ventas encontradas responde not_found, nunca released', async (t) => {
+  stub(t, Order, {
+    findByIds: async () => [],
+    findByMpReference: async () => [],
+    findByIdsForUpdate: async () => { throw new Error('no debe abrir transacción'); },
+  });
+  const result = await cancelMpPurchases({ id: 'u-yo', role: 'user' }, { orderIds: [ID_A], purchaseRef: ID_B });
+  assert.deepEqual(result, { forbidden: false, outcome: 'not_found' });
+});
+
+test('mp-cancel (N-001): la external_reference de MP (uuid de compra) encuentra las ventas', async (t) => {
+  const refs = [];
+  stub(t, Order, {
+    findByIds: async () => { throw new Error('sin orderIds no busca por id'); },
+    findByMpReference: async (ref) => { refs.push(ref); return [{ id: ID_A, user_id: 'u-yo', payment_method: 'mp', payment_status: 'pagado' }]; },
+  });
+  const result = await cancelMpPurchases({ id: 'u-yo', role: 'user' }, { orderIds: [], purchaseRef: ID_B });
+  assert.deepEqual(refs, [ID_B]);
+  assert.deepEqual(result, { forbidden: false, outcome: 'paid' });
+});
+
+test('mp-cancel (N-001): una venta de la referencia que es ajena → forbidden', async (t) => {
+  stub(t, Order, {
+    findByIds: async () => [{ id: ID_A, user_id: 'u-yo', payment_method: 'mp', payment_status: 'pendiente' }],
+    findByMpReference: async () => [{ id: ID_B, user_id: 'u-otro', payment_method: 'mp', payment_status: 'pendiente' }],
+  });
+  const result = await cancelMpPurchases({ id: 'u-yo', role: 'user' }, { orderIds: [ID_A], purchaseRef: ID_B });
+  assert.deepEqual(result, { forbidden: true });
 });
 
 test('sweep: compras marcadas para revisión no consultan MP y expiran recién pasado el tope', () => {

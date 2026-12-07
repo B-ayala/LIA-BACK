@@ -16,7 +16,7 @@ name: Supabase keep-alive (proyecto nuevo)
 #
 # Después del corte de tráfico a este proyecto (paso 7 del runbook), NO hace falta
 # desactivar ni borrar este workflow: pasa a ser un respaldo de contingencia
-# independiente del backend (si Railway cae o un deploy falla, este sigue corriendo
+# independiente del backend (si Render cae o un deploy falla, este sigue corriendo
 # igual). Es gratuito y liviano — se deja corriendo indefinidamente.
 
 on:

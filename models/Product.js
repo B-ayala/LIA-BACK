@@ -34,6 +34,15 @@ const isImageInUse = async (client, productId, publicId) => {
 };
 
 /** Acceso a datos de productos (tabla public.productos) para el CRUD de admin y el catálogo. */
+// Lo que ve el público (sin sesión de admin): las columnas que muestra la tienda. Quedan
+// afuera las internas (public_id de Cloudinary, category_id, has_promo/promo_price legacy).
+const PUBLIC_PRODUCT_COLUMNS = [
+  'id', 'name', 'price', 'original_price', 'transfer_price', 'stock', 'category', 'image_url', 'images',
+  'description', 'discount', 'condition', 'free_shipping', 'hover_image_enabled', 'card_options', 'variants',
+  'specifications', 'features', 'faqs', 'warranty', 'return_policy', 'size_guide', 'status', 'featured',
+  'created_at', 'updated_at',
+].join(', ');
+
 class Product {
   /**
    * `actor`: uuid del admin que crea el producto (queda en audit_log.actor).
@@ -62,10 +71,11 @@ class Product {
    * @returns {Promise<{rows: object[], total: number}>}
    */
   static async findPage(limit, offset, includeInactive = false) {
-    // Fragmento fijo (sin input del usuario).
+    // Fragmentos fijos (sin input del usuario).
     const where = includeInactive ? '' : "WHERE COALESCE(status, 'active') = 'active'";
+    const columns = includeInactive ? '*' : PUBLIC_PRODUCT_COLUMNS;
     const result = await pool.query(
-      `SELECT *, COUNT(*) OVER()::int AS total_count
+      `SELECT ${columns}, COUNT(*) OVER()::int AS total_count
          FROM public.productos
          ${where}
         ORDER BY created_at DESC, id DESC
@@ -130,7 +140,8 @@ class Product {
 
   static async findById(id, includeInactive = false) {
     const activeOnly = includeInactive ? '' : "AND COALESCE(status, 'active') = 'active'";
-    const result = await pool.query(`SELECT * FROM public.productos WHERE id = $1 ${activeOnly}`, [id]);
+    const columns = includeInactive ? '*' : PUBLIC_PRODUCT_COLUMNS;
+    const result = await pool.query(`SELECT ${columns} FROM public.productos WHERE id = $1 ${activeOnly}`, [id]);
     return result.rows[0] || null;
   }
 

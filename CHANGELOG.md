@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+### Fixed (auditoría juez 2026-12-05)
+- N-001: volver de Mercado Pago sin pagar libera de verdad la reserva. `POST /api/orders/mp-cancel` acepta `{ orderIds, purchaseRef }` (uuids; al menos uno) además del array suelto, busca por `mp_external_reference` cuando llega la referencia de la compra y responde `outcome: 'not_found'` si no encuentra ventas del usuario (antes "liberaba" nada y el stock quedaba retenido 15 min).
+- S-001: `/api/auth/login` y `/api/auth/refresh` responden 503 `AUTH_UNAVAILABLE` con `Retry-After` si Supabase Auth falla (429/5xx/timeout) en vez de 401; solo una contraseña incorrecta suma al bloqueo por intentos.
+- S-002: el refresh con un token de formato imposible limpia la cookie y responde 401 sin consultar a Supabase; la cookie se borra con las mismas opciones con que se creó; nuevo límite de 10 refresh por minuto por cookie.
+- N-005/S-006: `PUT /api/cart` recorta a 20 las unidades de una línea (antes rechazaba todo el carrito) y rechaza con 400 humano un carrito de más de 128 KB (antes 500 contra el CHECK de la tabla); parser propio de 160 KB para `/api/cart`.
+- N-010: "Pedidos de hoy" cuenta por `order_number` y los productos borrados ya no se funden en una sola fila del asistente.
+- N-011: `limit`/`offset` negativos en usuarios dan 400 en vez de 500; `:id` se valida como uuid (400 `INVALID_ID`); solo el usuario principal puede degradar o borrar a otro admin.
+- N-012: el código de arrepentimiento no se trunca después del 9999 y se reinicia cada año (script SQL `2026-12-05_withdrawal_code_per_year.sql`).
+- N-016: lecturas públicas de productos con columnas explícitas (`PUBLIC_PRODUCT_COLUMNS`) en vez de `SELECT *`.
+- N-017: el chequeo de esquema al arrancar revisa todas las columnas que usa el código en `ventas` y `productos` y nombra el script SQL que falta; `01_schema_public.sql` documenta el orden de los scripts.
+
+### Security (auditoría juez 2026-12-05)
+- S-003: `POST /api/terms/registration` solo guarda la aceptación si la cuenta se creó hace menos de 30 minutos y todavía no tiene constancia de esa versión (antes permitía registrar aceptaciones a nombre de cualquier email).
+- S-005: tope de 30 tokens rechazados por minuto por IP en `authMiddleware`; pasado el tope responde 429 `TOO_MANY_INVALID_TOKENS` sin consultar a Supabase (en rutas públicas sigue como anónimo).
+- Panel admin: límite adicional de 240 req/min por IP en `/api/users` y `/api/admin/insights`.
+- N-002: `contact_messages` deja de ser escribible/legible con la anon key (script SQL `2026-12-05_contact_messages_backend_only.sql`, aplicar después de desplegar el front).
+- Dependencias: `npm audit fix` (lockfile); `npm audit --omit=dev` en 0. Quedan 2 moderadas solo de desarrollo (`minimatch` vía `nodemon`).
+
+### Changed (auditoría juez 2026-12-05)
+- N-014: `boundedInt` en un solo módulo (`utils/boundedInt.js`); test de contrato que ata las ventanas de 15 min (MP), 5 h (transferencia), 24 h (retención) y el tope de 20 por línea entre front y back.
+- N-007: `productos.stock` pasa a NOT NULL DEFAULT 0 (script SQL `2026-12-05_productos_stock_not_null.sql`).
+- N-018: función `reorder_product_card_options` para reordenar las opciones de las cards en una sola transacción (script SQL `2026-12-05_reorder_product_card_options_rpc.sql`).
+
 ### Added
 - Carrito guardado por cuenta: `GET /api/cart` y `PUT /api/cart` (solo con sesión, 60 req/min) sobre la tabla nueva `public.carts`. **Aplicar antes del deploy el script SQL `db/migrations/2026-11-14_create_carts.sql`.**
 

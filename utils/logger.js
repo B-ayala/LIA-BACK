@@ -1,5 +1,5 @@
 /**
- * Logger estructurado (JSON en una línea) para que Railway/Datadog puedan
+ * Logger estructurado (JSON en una línea) para que Render/Datadog puedan
  * indexar los campos en vez de parsear texto libre.
  *
  * En desarrollo se imprime legible; en producción, JSON puro.

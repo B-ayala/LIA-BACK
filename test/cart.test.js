@@ -105,6 +105,26 @@ describe('PUT /api/cart', () => {
     });
   }
 
+  test('N-005: una línea con más unidades que el tope del checkout (20) se recorta, no rechaza el carrito', async () => {
+    const response = await call('PUT', { token: 'user-token', body: { items: [{ productId: 1, quantity: 25, unitVariants: Array.from({ length: 25 }, () => ({})) }] } });
+    assert.equal(response.status, 200);
+    const [line] = savedCarts.get(USER.id);
+    assert.equal(line.quantity, 20);
+    assert.equal(line.unitVariants.length, 20);
+  });
+
+  test('S-006: un carrito válido línea por línea pero de más de 128 KB responde 400 humano, no 500', async () => {
+    // 20 unidades × 20 opciones de 100 caracteres ≈ 44 KB por línea: 3 líneas pasan los 128 KB.
+    const unit = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`opcion-${i}`, 'x'.repeat(100)]));
+    const line = (productId) => ({ productId, quantity: 20, unitVariants: Array.from({ length: 20 }, () => unit) });
+    const response = await call('PUT', { token: 'user-token', body: { items: [line(1), line(2), line(3)] } });
+    assert.equal(response.status, 400);
+    const body = await response.json();
+    assert.equal(body.code, 'VALIDATION_ERROR');
+    assert.ok(body.details.some((detail) => /demasiado grande/.test(detail.message)));
+    assert.equal(savedCarts.size, 0);
+  });
+
   test('si la base falla: 500', async () => {
     failDatabase = true;
     assert.equal((await call('PUT', { token: 'user-token', body: { items: [LINE] } })).status, 500);

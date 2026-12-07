@@ -5,6 +5,10 @@ const CONTEXT = Object.freeze({ CHECKOUT: 'checkout', REGISTRATION: 'registratio
 
 const TERMS_CONTENT_KEY = 'legal_terms';
 
+// La constancia de registro solo vale para una cuenta recién creada: pasado este plazo, o si ya
+// existe una para esa cuenta y versión, no se guarda nada (S-003, auditoría 2026-12-05).
+const REGISTRATION_WINDOW_MINUTES = 30;
+
 /** Constancia de qué versión de los Términos aceptó cada persona (tabla public.terms_acceptances). */
 class TermsAcceptance {
   /**
@@ -41,6 +45,29 @@ class TermsAcceptance {
     const accepted = user.termsVersion === currentVersion
       || await TermsAcceptance.hasAccepted(user.id, currentVersion);
     return { currentVersion, accepted };
+  }
+
+  /**
+   * Constancia del tilde de Términos al registrarse. El endpoint es público, así que solo se guarda
+   * si el email es de una cuenta de auth creada hace menos de REGISTRATION_WINDOW_MINUTES y todavía no
+   * tiene constancia de registro de esa versión: nadie puede generar constancias a nombre de otro ni
+   * llenar la tabla. Queda atada a la cuenta (user_id). Devuelve si guardó algo.
+   */
+  static async recordRegistration({ email, termsVersion, ip }) {
+    const { rowCount } = await pool.query(
+      `INSERT INTO public.terms_acceptances (user_id, buyer_email, order_number, terms_version, ip, context)
+       SELECT u.id, $1, NULL, $2, $3, $5
+         FROM auth.users u
+        WHERE lower(u.email) = lower($1)
+          AND u.created_at > now() - make_interval(mins => $4)
+          AND NOT EXISTS (
+            SELECT 1 FROM public.terms_acceptances t
+             WHERE t.user_id = u.id AND t.context = $5 AND t.terms_version = $2
+          )
+        LIMIT 1`,
+      [email, termsVersion, ip ?? null, REGISTRATION_WINDOW_MINUTES, CONTEXT.REGISTRATION]
+    );
+    return rowCount > 0;
   }
 
   static async record({ userId, buyerEmail, orderNumber, termsVersion, ip, context = CONTEXT.CHECKOUT }) {

@@ -1,6 +1,13 @@
 const User = require('../models/User');
 const logger = require('../utils/logger');
 const { INVALID_USER_NAME_MESSAGE } = require('../utils/userValidation');
+const { boundedInt } = require('../utils/boundedInt');
+const { isUuid } = require('../utils/uuid');
+
+const DEFAULT_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 100;
+
+const invalidId = (res) => res.status(400).json({ success: false, code: 'INVALID_ID', message: 'ID de usuario inválido' });
 
 /**
  * Responde un error de servidor sin exponer internals (detalle de Postgres,
@@ -25,6 +32,8 @@ const SAFE_USER_VALIDATION_ERRORS = new Set([
   'Usuario no encontrado',
   'No se le puede quitar el rol admin al usuario principal',
   'No se puede eliminar al usuario principal',
+  'Solo el usuario principal puede quitarle el rol admin a un administrador',
+  'Solo el usuario principal puede eliminar a un administrador',
 ]);
 const MODEL_ERROR_PREFIX = /^Error al (actualizar|eliminar) usuario: /;
 
@@ -38,8 +47,9 @@ const isSafeUserValidationError = (message) =>
  */
 exports.getUsers = async (req, res) => {
   try {
-    const limit = Math.min(parseInt(req.query.limit) || 50, 100);
-    const offset = parseInt(req.query.offset) || 0;
+    // Acotados: un limit/offset negativo o basura llegaba a Postgres y respondía 500.
+    const limit = boundedInt(req.query.limit, DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
+    const offset = boundedInt(req.query.offset, 0, 0, Number.MAX_SAFE_INTEGER);
 
     const result = await User.findAll(limit, offset);
 
@@ -64,12 +74,7 @@ exports.getUserById = async (req, res) => {
   try {
     const { id } = req.params;
 
-    if (!id) {
-      return res.status(400).json({
-        success: false,
-        message: 'ID de usuario requerido'
-      });
-    }
+    if (!isUuid(id)) return invalidId(res);
 
     const user = await User.findById(id);
 
@@ -142,12 +147,7 @@ exports.updateUser = async (req, res) => {
     const { id } = req.params;
     const updateData = req.body;
 
-    if (!id) {
-      return res.status(400).json({
-        success: false,
-        message: 'ID de usuario requerido'
-      });
-    }
+    if (!isUuid(id)) return invalidId(res);
 
     if (Object.keys(updateData).length === 0) {
       return res.status(400).json({
@@ -196,12 +196,7 @@ exports.deleteUser = async (req, res) => {
   try {
     const { id } = req.params;
 
-    if (!id) {
-      return res.status(400).json({
-        success: false,
-        message: 'ID de usuario requerido'
-      });
-    }
+    if (!isUuid(id)) return invalidId(res);
 
     const user = await User.findByIdAndDelete(id, req.user.id);
 
@@ -234,12 +229,7 @@ exports.getUserByAuthId = async (req, res) => {
   try {
     const { userId } = req.params;
 
-    if (!userId) {
-      return res.status(400).json({
-        success: false,
-        message: 'ID de usuario requerido'
-      });
-    }
+    if (!isUuid(userId)) return invalidId(res);
 
     const user = await User.findByUserId(userId);
 

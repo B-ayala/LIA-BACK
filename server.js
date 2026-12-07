@@ -9,7 +9,7 @@ const compression = require('compression');
 const { connectDB, getPoolStats, closeDB } = require('./config/database');
 const { corsOptions } = require('./config/cors');
 const { concurrencyLimit, concurrencyStats } = require('./middleware/concurrencyLimit');
-const { createRateLimit, rateLimitStats } = require('./middleware/rateLimit');
+const { createRateLimit, rateLimitStats, clientIp, ipKey } = require('./middleware/rateLimit');
 const { securityHeaders } = require('./middleware/securityHeaders');
 const { requestDeadline } = require('./middleware/requestDeadline');
 const { requestObserver } = require('./middleware/requestObserver');
@@ -78,6 +78,8 @@ app.use(
 // token de captcha (≤4096): se parsea primero con un tope chico; el parser
 // global de abajo saltea los bodies ya parseados.
 app.use('/api/auth', express.json({ limit: '8kb' }));
+// El carrito se valida contra 128 KB (schemas/cartSchema.js): un body mayor ni se parsea.
+app.use('/api/cart', express.json({ limit: '160kb' }));
 app.use(express.json({ limit: '256kb' }));
 
 // Control de concurrencia: sólo N handlers tocan la base a la vez; el resto
@@ -87,7 +89,12 @@ app.use('/api', concurrencyLimit);
 // Rutas. /api/orders queda sin `requestDeadline` a propósito (ver el middleware).
 const deadline = requestDeadline();
 app.use('/api/auth', deadline, authRoutes);
-app.use('/api/users', deadline, userRoutes);
+// Panel admin: además del techo general, un límite propio por IP antes de verificar el token
+// (S-005): tokens inventados bien formados cuestan una consulta a Supabase Auth cada uno.
+const adminIpLimit = createRateLimit({
+  name: 'admin-ip', windowMs: 60 * 1000, max: 240, keyGenerator: (req) => `ip:${ipKey(clientIp(req))}`,
+});
+app.use('/api/users', deadline, adminIpLimit, userRoutes);
 app.use('/api/cloudinary', deadline, cloudinaryRoutes);
 app.use('/api/products', deadline, productRoutes);
 app.use('/api/sizes', deadline, sizeRoutes);
@@ -97,7 +104,7 @@ app.use('/api/terms', deadline, termsRoutes);
 app.use('/api/cart', deadline, cartRoutes);
 app.use('/api/contact', deadline, contactRoutes);
 app.use('/api/shipping', deadline, shippingRoutes);
-app.use('/api/admin/insights', deadline, insightsRoutes);
+app.use('/api/admin/insights', deadline, adminIpLimit, insightsRoutes);
 
 // Ruta base
 app.get('/', (req, res) => {

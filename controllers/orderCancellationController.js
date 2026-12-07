@@ -63,20 +63,35 @@ const cancelOrder = async (req, res) => {
 };
 
 /**
+ * Body de mp-cancel: `orderIds` (los guardados al pagar) y/o `purchaseRef` (la
+ * `external_reference` de MP, un uuid de compra). Al menos uno; null si no cumple.
+ */
+const parseMpCancelRequest = (body) => {
+  const { orderIds: rawIds, purchaseRef: rawRef } = body || {};
+  const hasIds = rawIds !== undefined && !(Array.isArray(rawIds) && rawIds.length === 0);
+  const orderIds = hasIds ? parseOrderIds(rawIds) : [];
+  if (!orderIds) return null;
+  if (rawRef !== undefined && rawRef !== null && !isUuid(rawRef)) return null;
+  const purchaseRef = rawRef ? String(rawRef).toLowerCase() : null;
+  if (orderIds.length === 0 && !purchaseRef) return null;
+  return { orderIds, purchaseRef };
+};
+
+/**
  * @desc    Cancela las compras MP de un carrito (vuelta sin pagar). Una consulta a MP
- *          por compra; `outcome` agregado: paid > held > released.
+ *          por compra; `outcome` agregado: paid > held > released; `not_found` si no hay ventas.
  * @route   POST /api/orders/mp-cancel
  */
 const cancelMpOrders = async (req, res) => {
-  const orderIds = parseOrderIds(req.body && req.body.orderIds);
-  if (!orderIds) return sendError(res, 400, 'INVALID_ORDER_IDS', INVALID_ORDER_IDS_MESSAGE);
+  const request = parseMpCancelRequest(req.body);
+  if (!request) return sendError(res, 400, 'INVALID_ORDER_IDS', INVALID_ORDER_IDS_MESSAGE);
 
   try {
-    const result = await cancelMpPurchases(req.user, orderIds);
+    const result = await cancelMpPurchases(req.user, request);
     if (result.forbidden) return sendError(res, 403, 'FORBIDDEN', 'No podés cancelar estas órdenes');
     return res.status(200).json({ success: true, outcome: result.outcome });
   } catch (error) {
-    logger.error('mp_cancel_failed', { count: orderIds.length, code: error.code, message: error.message });
+    logger.error('mp_cancel_failed', { count: request.orderIds.length, code: error.code, message: error.message });
     return sendError(res, 500, 'INTERNAL_ERROR', 'No se pudo cancelar la compra. Intentá de nuevo.');
   }
 };

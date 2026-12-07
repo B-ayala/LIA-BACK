@@ -197,7 +197,7 @@ describe('S-07: mp-confirm exige que el pago sea del usuario (o admin)', () => {
 
   beforeEach(() => {
     settled = [];
-    state.orders = [{ id: ORDER_ID, buyer_email: OWNER_EMAIL }];
+    state.orders = [{ id: ORDER_ID, buyer_email: OWNER_EMAIL, user_id: 'u-1' }];
     mercadopago.getPayment = async () => ({
       id: 555, status: 'approved', external_reference: 'purchase-1', transaction_amount: 5000, currency_id: 'ARS',
     });
@@ -217,7 +217,7 @@ describe('S-07: mp-confirm exige que el pago sea del usuario (o admin)', () => {
     assert.equal(settled.length, 0);
   });
 
-  test('el dueño (email sin distinguir mayúsculas) confirma su pago', async () => {
+  test('el dueño (por user_id, no por email) confirma su pago', async () => {
     const res = await confirm({ id: 'u-1', email: OWNER_EMAIL.toUpperCase(), role: 'user' });
     assert.equal(res.statusCode, 200);
     assert.deepEqual(settled, [[ORDER_ID]]);
@@ -230,7 +230,7 @@ describe('S-07: mp-confirm exige que el pago sea del usuario (o admin)', () => {
   });
 
   test('si UNA sola de las ventas del pago es ajena, se rechaza todo', async () => {
-    state.orders = [{ id: ORDER_ID, buyer_email: OWNER_EMAIL }, { id: '22222222-2222-4222-8222-222222222222', buyer_email: 'otra@example.test' }];
+    state.orders = [{ id: ORDER_ID, buyer_email: OWNER_EMAIL, user_id: 'u-1' }, { id: '22222222-2222-4222-8222-222222222222', buyer_email: 'otra@example.test', user_id: 'u-9' }];
     const res = await confirm({ id: 'u-1', email: OWNER_EMAIL, role: 'user' });
     assert.equal(res.statusCode, 403);
     assert.equal(settled.length, 0);
@@ -307,7 +307,7 @@ describe('S-06: expirar la preferencia de MP al cancelar', () => {
 
   test('cancelMpPurchases (carrito completo) expira la preferencia de las ventas canceladas', async () => {
     const order = {
-      id: ORDER_ID, payment_method: 'mp', payment_status: 'pendiente', buyer_email: OWNER_EMAIL, mp_preference_id: PREFERENCE_ID,
+      id: ORDER_ID, payment_method: 'mp', payment_status: 'pendiente', buyer_email: OWNER_EMAIL, user_id: 'u-1', mp_preference_id: PREFERENCE_ID,
     };
     state.orders = [order];
     const result = await cancelMpPurchases({ id: 'u-1', email: OWNER_EMAIL, role: 'user' }, [ORDER_ID]);

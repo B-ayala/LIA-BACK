@@ -15,6 +15,7 @@ const {
 } = require('../utils/paymentSettlement');
 const { isOrderOwnerOrAdmin } = require('../utils/orderAccess');
 const { buildMpCheckout, buildTransferCheckout } = require('../services/checkout');
+const { boundedInt } = require('../utils/boundedInt');
 
 const MP_NOT_CONFIGURED_MESSAGE =
   'Los pagos con Mercado Pago no están disponibles en este momento. Podés pagar por transferencia.';
@@ -31,12 +32,6 @@ const MAX_ORDER_PAGE_SIZE = 500;
 // Los ids de pago de Mercado Pago son enteros: cualquier otra forma no llega a su API.
 const PAYMENT_ID_PATTERN = /^\d{1,20}$/;
 
-/** Entero saneado dentro de [min, max]; cae al default si no es válido. */
-const boundedInt = (raw, fallback, min, max) => {
-  const value = Number.parseInt(raw, 10);
-  if (!Number.isFinite(value)) return fallback;
-  return Math.min(Math.max(value, min), max);
-};
 
 /**
  * Datos de la compra tal como se van a persistir, a partir del body ya validado. El email del

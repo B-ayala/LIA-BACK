@@ -7,7 +7,7 @@
  * *sliding window counter*: se pondera el tramo anterior según cuánto queda de
  * la ventana actual, lo que evita el pico de borde del contador fijo.
  *
- * ⚠️ El estado vive en memoria del proceso. Con una sola instancia (Railway hoy)
+ * ⚠️ El estado vive en memoria del proceso. Con una sola instancia (Render hoy)
  * es correcto; si se escala horizontalmente hay que mover el store a Redis.
  * `createRateLimit` deja el store inyectable para no tener que reescribir esto.
  */

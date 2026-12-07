@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { pool } = require('../config/database');
 const { caches, TTL } = require('../utils/cache');
 const logger = require('../utils/logger');
+const { clientIp, ipKey } = require('./rateLimit');
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || '';
@@ -172,6 +173,46 @@ const AUTH_RETRY_AFTER_SECONDS = 2;
 
 const authConfigured = () => Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
+/**
+ * Presupuesto de tokens rechazados por IP (S-005, auditoría 2026-12-05). La caché negativa es por
+ * hash del token: un script que inventa un JWT distinto en cada request (bien formado y con `exp`
+ * futuro) pasaba igual a Supabase Auth cada vez. Pasado el tope, esa IP recibe 429 sin consulta
+ * externa hasta que termine la ventana. Un usuario real casi nunca manda un token inválido
+ * (el front renueva antes de que venza), así que el tope no lo alcanza.
+ */
+const REJECTED_TOKENS_PER_IP = 30;
+const REJECTED_WINDOW_MS = 60 * 1000;
+const MAX_TRACKED_IPS = 10000;
+const rejectedByIp = new Map();
+
+const rejectedEntry = (key, now) => {
+  const entry = rejectedByIp.get(key);
+  return entry && now - entry.windowStart < REJECTED_WINDOW_MS ? entry : null;
+};
+
+const isOverRejectedBudget = (key, now = Date.now()) => {
+  const entry = rejectedEntry(key, now);
+  return Boolean(entry) && entry.count >= REJECTED_TOKENS_PER_IP;
+};
+
+const recordRejectedToken = (key, now = Date.now()) => {
+  const entry = rejectedEntry(key, now);
+  if (entry) {
+    entry.count += 1;
+    return;
+  }
+  // Tope de memoria: con demasiadas IPs distintas se empieza de cero (el límite general por IP sigue).
+  if (rejectedByIp.size >= MAX_TRACKED_IPS) rejectedByIp.clear();
+  rejectedByIp.set(key, { count: 1, windowStart: now });
+};
+
+const requestIpKey = (req) => ipKey(clientIp(req));
+
+const retryAfterSeconds = (key, now = Date.now()) => {
+  const entry = rejectedEntry(key, now);
+  return entry ? Math.max(1, Math.ceil((entry.windowStart + REJECTED_WINDOW_MS - now) / 1000)) : 1;
+};
+
 /** Token Bearer del header Authorization, o null si no viene. */
 const extractBearerToken = (req) => {
   const authHeader = req.headers.authorization;
@@ -211,6 +252,17 @@ const authMiddleware = async (req, res, next) => {
     });
   }
 
+  const ip = requestIpKey(req);
+  if (isOverRejectedBudget(ip)) {
+    res.setHeader('Retry-After', String(retryAfterSeconds(ip)));
+    logger.warn('auth_rejected_budget_exceeded', { path: req.baseUrl });
+    return res.status(429).json({
+      success: false,
+      code: 'TOO_MANY_INVALID_TOKENS',
+      message: 'Demasiados intentos con una sesión inválida. Esperá un minuto y volvé a ingresar.',
+    });
+  }
+
   let user;
   try {
     user = await resolveRequestUserCached(token);
@@ -220,6 +272,7 @@ const authMiddleware = async (req, res, next) => {
   }
 
   if (!user) {
+    recordRejectedToken(ip);
     return res.status(401).json({
       success: false,
       message: 'Token inválido o expirado',
@@ -240,12 +293,17 @@ const authMiddleware = async (req, res, next) => {
 const optionalAuth = async (req, _res, next) => {
   const token = extractBearerToken(req);
   if (!token || !authConfigured()) return next();
+  // Sobre el tope de tokens rechazados, sigue como anónimo sin consultar a Supabase.
+  const ip = requestIpKey(req);
+  if (isOverRejectedBudget(ip)) return next();
 
   try {
     const user = await resolveRequestUserCached(token);
     if (user) {
       req.user = user;
       req.token = token;
+    } else {
+      recordRejectedToken(ip);
     }
   } catch (error) {
     logger.warn('optional_auth_degraded', { error: error.message });

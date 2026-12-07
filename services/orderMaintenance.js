@@ -61,7 +61,7 @@ const warnIfPaymentMigrationMissing = async () => {
     if (missing.length > 0) {
       logger.error('missing_migration', {
         migrations: [...new Set(missing.map((entry) => entry.migration))],
-        missingColumns: missing.map((entry) => entry.column),
+        missingColumns: missing.map((entry) => `${entry.table}.${entry.column}`),
       });
     }
   } catch (error) {
@@ -69,4 +69,4 @@ const warnIfPaymentMigrationMissing = async () => {
   }
 };
 
-module.exports = { expireStaleOrders, warnIfPaymentMigrationMissing };
+module.exports = { TRANSFER_EXPIRY_HOURS, expireStaleOrders, warnIfPaymentMigrationMissing };

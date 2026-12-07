@@ -10,6 +10,8 @@
  *  - released → se canceló y devolvió el stock (o ya estaba cancelada/expirada).
  *  - held     → hay un pago en curso o MP no respondió: NO se cancela.
  *  - paid     → hay un pago aprobado: se salda y NO se cancela.
+ *  - not_found → no hay ninguna venta con esos ids/referencia: nunca se informa `released`
+ *                sin haber visto una venta (la reserva, si existe, la libera el vencimiento).
  */
 
 const Order = require('../models/Order');
@@ -21,7 +23,7 @@ const { settleApprovedPayment, AMOUNT_MISMATCH } = require('../utils/paymentSett
 const { isOrderOwnerOrAdmin } = require('../utils/orderAccess');
 const { expireReleasedPreferences } = require('./mpPreferenceExpiry');
 
-const CANCEL_OUTCOME = Object.freeze({ released: 'released', held: 'held', paid: 'paid' });
+const CANCEL_OUTCOME = Object.freeze({ released: 'released', held: 'held', paid: 'paid', notFound: 'not_found' });
 const OUTCOME_PRIORITY = { released: 0, held: 1, paid: 2 };
 const RELEASED_STATUSES = ['cancelado', 'expirado'];
 
@@ -126,14 +128,28 @@ const releasePurchases = async (orderIds) => {
   return paidMeanwhile ? [CANCEL_OUTCOME.paid] : [];
 };
 
+/** Ventas pedidas por id más las de la compra de MP, sin repetir. */
+const findRequestedOrders = async (request) => {
+  // Una lista suelta equivale a { orderIds } (contrato anterior, lo usan los tests y el admin).
+  const { orderIds = [], purchaseRef = null } = Array.isArray(request) ? { orderIds: request } : request;
+  const byId = orderIds.length > 0 ? await Order.findByIds(orderIds) : [];
+  const byRef = purchaseRef ? await Order.findByMpReference(purchaseRef) : [];
+  const unique = new Map([...byId, ...byRef].map((order) => [String(order.id), order]));
+  return [...unique.values()];
+};
+
 /**
- * Cancela las compras de MP de una lista de ventas (POST /mp-cancel).
+ * Cancela las compras de MP de una lista de ventas y/o de una referencia de compra (POST /mp-cancel).
  * Ids inexistentes se ignoran; si alguna venta no es del usuario (ni admin) no se toca nada.
+ * Sin ninguna venta encontrada el resultado es `not_found`, nunca `released`.
+ * @param {object} user
+ * @param {string[] | {orderIds?: string[], purchaseRef?: string|null}} request
  * @returns {Promise<{forbidden: true} | {forbidden: false, outcome: string}>}
  */
-const cancelMpPurchases = async (user, orderIds) => {
-  const orders = await Order.findByIds(orderIds);
+const cancelMpPurchases = async (user, request) => {
+  const orders = await findRequestedOrders(request);
   if (orders.some((order) => !isOrderOwnerOrAdmin(user, order))) return { forbidden: true };
+  if (orders.length === 0) return { forbidden: false, outcome: CANCEL_OUTCOME.notFound };
 
   const mpOrders = orders.filter((order) => order.payment_method === 'mp');
   const outcomes = mpOrders.some((order) => order.payment_status === 'pagado') ? [CANCEL_OUTCOME.paid] : [];

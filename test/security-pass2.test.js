@@ -189,6 +189,23 @@ describe('SEC-N02: rate limit por usuario en checkout y autorización de las rut
     assert.equal(pool.queries.some((q) => q.sql.startsWith('UPDATE')), false);
   });
 
+  test('NEGATIVO (N-001): mp-cancel con ids o referencia que no son uuid, o sin ninguno de los dos, da 400 sin tocar la base', async () => {
+    const invalid = [
+      {},
+      { orderIds: [] },
+      { orderIds: ['no-es-uuid'] },
+      { orderIds: [], purchaseRef: 'compra-123' },
+      { orderIds: [OTHERS_ORDER], purchaseRef: '1 OR 1=1' },
+    ];
+    for (const body of invalid) {
+      pool.queries.length = 0;
+      const res = await call('POST', '/api/orders/mp-cancel', { token: 'b-token', body });
+      assert.equal(res.status, 400, JSON.stringify(body));
+      assert.equal(res.body.code, 'INVALID_ORDER_IDS');
+      assert.equal(pool.queries.some((q) => q.sql.includes('ventas')), false, `sin consultar ventas para ${JSON.stringify(body)}`);
+    }
+  });
+
   test('NEGATIVO: la cuenta que supera 8 compras por minuto recibe 429; otra cuenta desde la misma IP no', async () => {
     const statuses = [];
     for (let attempt = 0; attempt < 9; attempt += 1) {

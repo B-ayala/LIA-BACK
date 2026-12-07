@@ -168,3 +168,47 @@ describe('topes y descarte rápido', () => {
     assert.equal(supabase.calls.length, 0);
   });
 });
+
+describe('S-005: presupuesto de tokens rechazados por IP', () => {
+  const runFrom = async (middleware, ip, token) => {
+    const req = { ip, headers: { authorization: `Bearer ${token}` } };
+    const res = createRes();
+    let nextCalled = false;
+    await middleware(req, res, () => { nextCalled = true; });
+    return { req, res, nextCalled };
+  };
+  // Tokens bien formados y distintos en cada request: la caché negativa por hash no los frena.
+  const forged = (i) => `eyJhbGciOiJIUzI1NiJ9.forged${i}.firma`;
+
+  test('pasadas 30 rechazadas en la ventana, la IP recibe 429 sin consultar a Supabase', async () => {
+    const ip = '203.0.113.10';
+    for (let i = 0; i < 30; i += 1) {
+      assert.equal((await runFrom(authMiddleware, ip, forged(i))).res.statusCode, 401);
+    }
+    const callsBefore = supabase.calls.length;
+    const { res, nextCalled } = await runFrom(authMiddleware, ip, forged(99));
+    assert.equal(res.statusCode, 429);
+    assert.equal(res.body.code, 'TOO_MANY_INVALID_TOKENS');
+    assert.ok(Number(res.headers['retry-after'] ?? res.headers['Retry-After']) >= 1);
+    assert.equal(nextCalled, false);
+    assert.equal(supabase.calls.length, callsBefore);
+  });
+
+  test('otra IP no se ve afectada y un token válido sigue entrando', async () => {
+    supabase.statusByToken['valid-token-xyz'] = 200;
+    const { req, nextCalled } = await runFrom(authMiddleware, '203.0.113.11', 'valid-token-xyz');
+    assert.equal(nextCalled, true);
+    assert.equal(req.user.id, USER_ID);
+  });
+
+  test('optionalAuth sobre el tope sigue como anónimo, sin 429 ni consulta externa', async () => {
+    const ip = '203.0.113.12';
+    for (let i = 0; i < 30; i += 1) await runFrom(optionalAuth, ip, forged(100 + i));
+    const callsBefore = supabase.calls.length;
+    const { req, res, nextCalled } = await runFrom(optionalAuth, ip, forged(999));
+    assert.equal(nextCalled, true);
+    assert.equal(res.statusCode, 200);
+    assert.equal(req.user, undefined);
+    assert.equal(supabase.calls.length, callsBefore);
+  });
+});

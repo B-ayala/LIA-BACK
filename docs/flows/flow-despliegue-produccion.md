@@ -1,7 +1,7 @@
 # Flujo: Despliegue a producción (dominio, hosting y CORS)
 
 ## Objetivo
-Dejar la tienda accesible en `liaa.com.ar` con el frontend en Vercel, el backend en Railway
+Dejar la tienda accesible en `liaa.com.ar` con el frontend en Vercel, el backend en Render
 y el CORS habilitado, sin cambios de código: todo se resuelve con configuración en paneles.
 
 ## Actores
@@ -9,19 +9,19 @@ y el CORS habilitado, sin cambios de código: todo se resuelve con configuració
   administrarlo (incluida la delegación de nameservers). No se entra a nic.ar.
 - **NIC Argentina** — autoridad de `.com.ar`. Aprueba el registro (24–48 h) y publica la delegación.
 - **Vercel** — hosting del frontend (Vite + React) y proveedor de DNS del dominio.
-- **Railway** — hosting del backend Express (`lia-store-production.up.railway.app`).
+- **Render** — hosting del backend Express (`lia-back.onrender.com`).
 - **Supabase** — Postgres + Auth. El front le pega directo para catálogo, auth y contenido.
 - **Navegador del cliente** — quien aplica la política de CORS.
 
 ## Pre-condiciones
 - Dominio registrado y en estado **DOMINIO ACTIVO** en DonWeb (los pasos de DNS no sirven antes).
-- Proyecto del front desplegado en Vercel y backend desplegado en Railway.
+- Proyecto del front desplegado en Vercel y backend desplegado en Render.
 
 ## Cadena de dependencias
 Cada eslabón necesita el anterior. Saltear el orden es la causa más común de fallas:
 
 ```
-Registro del dominio → Zona DNS en Vercel → Delegación en DonWeb → Env vars (Vercel + Railway)
+Registro del dominio → Zona DNS en Vercel → Delegación en DonWeb → Env vars (Vercel + Render)
 ```
 
 ## Pasos principales (happy path)
@@ -34,8 +34,8 @@ Registro del dominio → Zona DNS en Vercel → Delegación en DonWeb → Env va
    La propagación tarda de minutos a horas.
 4. **Vercel → Environment Variables** — verificar `VITE_API_URL_LOCAL` (ver tabla abajo) y
    **redeployar**: Vite compila las variables dentro del bundle, guardar no alcanza.
-5. **Railway → Variables** — agregar los dos orígenes nuevos a `FRONTEND_URL`. Railway
-   redeploya solo al guardar.
+5. **Render → Service → Environment** — agregar los dos orígenes nuevos a `FRONTEND_URL` y
+   guardar con redeploy, para que el proceso tome el valor nuevo.
 6. Verificar: ambos dominios resuelven, el sitio carga por HTTPS y el checkout completa un pago.
 
 ## Caminos alternativos
@@ -53,7 +53,7 @@ Registro del dominio → Zona DNS en Vercel → Delegación en DonWeb → Env va
 | DNS responde **SERVFAIL** | El dominio existe y está delegado, pero los nameservers no tienen la zona cargada (o el registro sigue en trámite). | Vercel (crear zona) / esperar a NIC.ar |
 | DNS responde **NXDOMAIN** | El dominio no existe: no se registró o venció. | DonWeb |
 | El apex anda y `www` da error | Falta el registro del subdominio; no se hereda del apex. | Vercel → Domains |
-| El navegador bloquea las requests y la consola dice *"No 'Access-Control-Allow-Origin' header"* | El origen no está en `FRONTEND_URL`. El server responde 200 pero sin el header: el bloqueo es del lado del cliente y no deja rastro en los logs del backend. | Railway → Variables |
+| El navegador bloquea las requests y la consola dice *"No 'Access-Control-Allow-Origin' header"* | El origen no está en `FRONTEND_URL`. El server responde 200 pero sin el header: el bloqueo es del lado del cliente y no deja rastro en los logs del backend. | Render → Environment |
 | Preflight `OPTIONS` devolvía **500** | Regresión histórica: el callback de CORS emitía `new Error()` y el error subía al handler global de Express. Resuelto en `config/cors.js` usando `callback(null, false)`. | Ya corregido en código |
 | El sitio carga pero no trae productos ni deja loguear | `VITE_API_URL_LOCAL` apunta a `localhost`: en producción resuelve a la máquina del visitante. | Vercel → Env vars + redeploy |
 
@@ -65,7 +65,7 @@ flowchart TD
     DNS -->|2. HTML + JS| V["Vercel — Frontend<br/>VITE_API_URL_LOCAL"]
     V -->|3. Catálogo / Auth| S[("Supabase<br/>Postgres + Auth")]
     V -->|4. Órdenes, pagos, envíos<br/>Origin: https://www.liaa.com.ar| C{"CORS<br/>¿Origin en FRONTEND_URL?"}
-    C -->|Sí| R["Railway — Backend Express<br/>/api/*"]
+    C -->|Sí| R["Render — Backend Express<br/>/api/*"]
     C -->|No| X["Sin Access-Control-Allow-Origin<br/>el navegador descarta la respuesta"]
     R --> S
     R -->|Pagos| MP["Mercado Pago"]
@@ -75,8 +75,8 @@ flowchart TD
 
 | Variable | Dónde se carga | Valor en producción | Atención |
 |---|---|---|---|
-| `FRONTEND_URL` | Railway (backend) | CSV de orígenes: `http://localhost:5173,https://damiana-bella.vercel.app,https://lia-front-beta.vercel.app,https://liaa.com.ar,https://www.liaa.com.ar` | Sin espacios entre comas. Alimenta el CORS y los `back_urls` de Mercado Pago. Cada dominio del front va listado explícitamente. |
-| `VITE_API_URL_LOCAL` | Vercel (frontend) | `https://lia-store-production.up.railway.app/api` | **Pese al sufijo `_LOCAL`, es la URL del backend en todos los entornos.** Debe terminar en `/api`. Requiere redeploy para tomar efecto. |
+| `FRONTEND_URL` | Render (backend) | CSV de orígenes: `http://localhost:5173,https://damiana-bella.vercel.app,https://lia-front-beta.vercel.app,https://liaa.com.ar,https://www.liaa.com.ar` | Sin espacios entre comas. Alimenta el CORS y los `back_urls` de Mercado Pago. Cada dominio del front va listado explícitamente. |
+| `VITE_API_URL_LOCAL` | Vercel (frontend) | `https://lia-back.onrender.com/api` | **Pese al sufijo `_LOCAL`, es la URL del backend en todos los entornos.** Debe terminar en `/api`. Requiere redeploy para tomar efecto. |
 | `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` | Vercel (frontend) | Proyecto Supabase | Claves públicas por diseño; la protección real es RLS en la base. |
 
 En desarrollo (`NODE_ENV != production`) el backend acepta además cualquier `localhost` o
@@ -92,7 +92,7 @@ nslookup www.liaa.com.ar 8.8.8.8
 
 # 2. Preflight CORS real contra el backend.
 #    Debe responder 204 e incluir el header Access-Control-Allow-Origin.
-curl -i -X OPTIONS https://lia-store-production.up.railway.app/api/products \
+curl -i -X OPTIONS https://lia-back.onrender.com/api/products \
   -H "Origin: https://www.liaa.com.ar" \
   -H "Access-Control-Request-Method: POST"
 ```
@@ -101,8 +101,10 @@ Un preflight sin el header `Access-Control-Allow-Origin` en la respuesta signifi
 origen **no** está habilitado, aunque el status sea 200.
 
 ## Riesgos operativos
-- **Crédito de Railway.** El backend corre con saldo consumible. Si se agota, el servicio se
-  apaga y caen productos, login, checkout y pagos. Es el único componente con vencimiento activo.
+- **Arranque en frío en Render.** Si el servicio está en un plan que se suspende por
+  inactividad, la primera request después de un rato tarda varios segundos (medido el
+  2026-12-05: 16 s en `GET /api/products`). Mientras tanto el catálogo, el login y el checkout
+  quedan esperando.
 - **Plan de Vercel.** El plan Hobby cubre dominio propio y TLS, pero según los términos de Vercel
   es para uso personal/no comercial; una tienda que cobra encuadra en Pro. Alternativa sin esa
   restricción para el DNS: Cloudflare.
@@ -116,10 +118,6 @@ Cambios que se publican juntos: idempotencia de checkout, restricción de UPDATE
 El orden importa: un backend sin `Idempotency-Key` en `allowedHeaders` de CORS rechazaría
 el preflight del front nuevo (el checkout dejaría de funcionar), y una base sin la columna
 hace fallar el INSERT del backend nuevo cuando recibe la key.
-
-> Nota: el resto de este documento menciona Railway como hosting del backend; el backend
-> hoy corre en Render (ver memoria del proyecto). Los pasos de abajo usan Render. El texto
-> anterior queda pendiente de revisar.
 
 | Paso | Dónde | Qué | Por qué en este orden |
 |---|---|---|---|
@@ -170,3 +168,44 @@ Paso 3 y 4 (webhook): en los logs de arranque del backend NO debe aparecer
   backend, revertir también el front (el front nuevo manda `Idempotency-Key` y el backend
   viejo bloquearía el preflight por CORS). Un front viejo con backend nuevo funciona: no
   manda la key y el backend se comporta como antes.
+
+## Orden de despliegue 2026-12-05 (auditoría juez)
+
+Cambios que se publican juntos: cancelación de MP por referencia de compra (N-001), contacto por
+la API con captcha (N-002), captcha en arrepentimiento (N-003), re-aceptación de Términos en el
+checkout (N-004), stock NOT NULL (N-007), código de arrepentimiento por año (N-012), reordenar
+opciones de cards en una transacción (N-018), sitemap y meta por producto (N-019) y endurecimiento
+de auth (S-001 a S-005).
+
+| Paso | Dónde | Qué | Por qué en este orden |
+|---|---|---|---|
+| 1 | Supabase (SQL editor) | `db/migrations/2026-12-05_productos_stock_not_null.sql` | Independiente del código: pasa los `stock` null a 0. El front y el back nuevos ya tratan null como 0. **Aplicado 2026-12-05.** |
+| 2 | Supabase (SQL editor) | `db/migrations/2026-12-05_withdrawal_code_per_year.sql` | Cambia el DEFAULT de `withdrawal_requests.code`; el backend no lo genera, así que no depende del deploy. Siembra el contador del año con el último código existente. **Aplicado 2026-12-05.** |
+| 3 | Supabase (SQL editor) | `db/migrations/2026-12-05_reorder_product_card_options_rpc.sql` | El front nuevo usa la función y, si no existe (`PGRST202`), vuelve al método anterior: puede ir antes o después, pero antes evita el camino lento. Incluye `NOTIFY pgrst, 'reload schema'`. **Aplicado 2026-12-05.** |
+| 4 | Render | Deploy del backend | Antes que el front: el front nuevo manda `mp-cancel { orderIds, purchaseRef }` (el backend viejo solo acepta el array y respondería 400) y `POST /api/contact`. El backend nuevo acepta los dos formatos de `mp-cancel`. |
+| 5 | Vercel | Deploy del front (con `VITE_TURNSTILE_SITE_KEY` cargada) | Depende del paso 4. Las funciones `api/sitemap.js` y `api/product-meta.js` usan `SUPABASE_URL`/`SUPABASE_ANON_KEY` o, si no están, las `VITE_*` del mismo proyecto. |
+| 6 | Render -> Environment | Cargar `TURNSTILE_SECRET_KEY` | **Recién con el front del paso 5 en línea.** Con la variable cargada el backend exige captcha en registro, contacto y arrepentimiento; un front viejo (sin widget) recibiría 400 `CAPTCHA_REQUIRED`. Sin la variable el captcha queda apagado y siguen los límites por IP. |
+| 7 | Supabase (SQL editor) | `db/migrations/2026-12-05_contact_messages_backend_only.sql` | **Último.** Quita las policies de `contact_messages` para anon/authenticated. Si se corre antes del paso 5, el formulario de contacto del front viejo (que insertaba directo en Supabase) deja de funcionar. |
+
+N-006 (costo del correo duplicado en front y back) no se tocó: si se cambia el costo, hay que
+cambiarlo en los dos repos en el mismo despliegue.
+
+### Verificación
+
+- Paso 1: `SELECT count(*) FROM public.productos WHERE stock IS NULL;` → 0, y
+  `SELECT is_nullable FROM information_schema.columns WHERE table_name='productos' AND column_name='stock';` → `NO`.
+- Paso 2: `SELECT public.next_withdrawal_code();` **dentro de una transacción con ROLLBACK** (si no, consume un número) → `ARR-<año>-<n>`.
+- Paso 3: `SELECT proname FROM pg_proc WHERE proname = 'reorder_product_card_options';` → 1 fila; en el panel, reordenar las opciones de las cards hace una sola request `rpc/reorder_product_card_options`.
+- Paso 4: en los logs de arranque no aparece `missing_migration` (si aparece, nombra `tabla.columna` y el script SQL que falta).
+- Paso 5: `https://liaa.com.ar/sitemap.xml` devuelve XML con productos; una compra de MP cancelada desde la pantalla de resultado libera el stock al instante.
+- Paso 6: enviar el formulario de contacto y uno de arrepentimiento resolviendo el captcha → 201.
+- Paso 7: con la anon key, `select` e `insert` sobre `contact_messages` fallan; el formulario de contacto sigue funcionando y el mensaje aparece en Panel → Mensajes.
+
+### Rollback
+
+- **Pasos 4 y 5:** redeploy del commit anterior. Revertir el backend obliga a revertir el front
+  (el `mp-cancel` nuevo daría 400). Un front viejo con el backend nuevo funciona.
+- **Paso 6:** vaciar `TURNSTILE_SECRET_KEY` apaga el captcha.
+- **Paso 7:** si hubo que volver al front viejo, volver a dar `INSERT, SELECT` a anon/authenticated y
+  recrear las policies `contact_insert_public` / `contact_select_admin` (instrucciones en el encabezado del script).
+- **Pasos 1 a 3:** no hace falta revertirlos para volver atrás el código.

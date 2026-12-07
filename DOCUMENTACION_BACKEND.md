@@ -197,11 +197,11 @@ config/database.js → Pool de conexiones pg
 | Método | Ruta | Auth | Descripción |
 |---|---|---|---|
 | GET | `/api/users/auth/:userId` | **Bearer + admin** | Usuario por Supabase Auth ID. |
-| GET | `/api/users` | **Bearer + admin** | Lista de perfiles (paginada `?limit&offset`, máx 100). |
+| GET | `/api/users` | **Bearer + admin** | Lista de perfiles (paginada `?limit&offset`, máx 100; valores negativos o no numéricos se acotan, nunca 500). |
 | POST | `/api/users` | **Bearer + admin** | Legacy/obsoleto: devuelve nota de "crear vía Supabase Auth". |
-| GET | `/api/users/:id` | **Bearer + admin** | Perfil por id. |
-| PUT | `/api/users/:id` | **Bearer + admin** | Actualiza `name`/`role` (transacción, valida rol ∈ {user,admin}). |
-| DELETE | `/api/users/:id` | **Bearer + admin** | Borra de `profiles` **y** `auth.users` (transacción). |
+| GET | `/api/users/:id` | **Bearer + admin** | Perfil por id (`:id` y `:userId` deben ser uuid → si no, **400 `INVALID_ID`**). |
+| PUT | `/api/users/:id` | **Bearer + admin** | Actualiza `name`/`role` (transacción, valida rol ∈ {user,admin}). Degradar a otro admin solo lo puede hacer el usuario principal (`is_owner`) → si no, **403**. |
+| DELETE | `/api/users/:id` | **Bearer + admin** | Borra de `profiles` **y** `auth.users` (transacción). Borrar a otro admin solo lo puede hacer el usuario principal → si no, **403**. |
 
 > Todas las respuestas de este router van con `no-store`: son datos personales.
 
@@ -249,7 +249,7 @@ No hay DELETE: se desactiva con `active: false`. El catálogo se usa desde la gu
 | POST | `/api/orders/transfer` | **Bearer** | Crea la orden por transferencia bancaria (el trigger de la BD descuenta stock). Errores de stock: ver abajo. |
 | POST | `/api/orders/mp-preference` | **Bearer** | Valida stock con `SELECT … FOR UPDATE`, inserta ventas `pendiente` y crea la preferencia MP (`init_point`, `order_ids`). Errores de stock: ver abajo; **503** sin `MP_ACCESS_TOKEN`; **502 `MP_UNAVAILABLE`** si MP no responde (se libera la reserva). |
 | POST | `/api/orders/mp-confirm` | **Bearer** | Confirma el pago verificándolo contra la API de MP (no confía en la URL de retorno) y **compara el monto acreditado** con el total de las órdenes: si no coincide, **409 `AMOUNT_MISMATCH`** y las ventas quedan `review_reason='amount_mismatch'`. `orders_paid` = ventas realmente pasadas a `pagado` en esta llamada (0 si ya estaban pagadas). **Solo salda pagos de compras propias**: si alguna venta del `external_reference` del pago no es del usuario (mismo email que el comprador) ni de un admin → **403 `FORBIDDEN`** y no se salda nada (IDOR). |
-| POST | `/api/orders/mp-cancel` | **Bearer** | Body `{ orderIds: string[] }` (1..50 uuids; si no → **400 `INVALID_ORDER_IDS`**). Cancela las compras MP de esas ventas consultando a MP **una vez por compra** (`mp_external_reference`) antes de abrir la transacción. `200 { success: true, outcome }` con `outcome` ∈ `released` (canceló y devolvió stock, o ya estaba cancelada/expirada) · `held` (pago en curso o MP no respondió: no cancela) · `paid` (pago aprobado: se salda, no cancela); agregado con precedencia `paid > held > released`. Alguna venta ajena (y no admin) → **403 `FORBIDDEN`** sin tocar nada; ids inexistentes se ignoran. Rate limit de mutaciones. |
+| POST | `/api/orders/mp-cancel` | **Bearer** | Body `{ orderIds?: string[], purchaseRef?: string }` (uuids; `orderIds` 0..50, `purchaseRef` = la `external_reference` de MP, es decir el id de compra; al menos uno; el array suelto del formato anterior se sigue aceptando; si no → **400 `INVALID_ORDER_IDS`** sin tocar la base). Junta las ventas por id y por `mp_external_reference` y consulta a MP **una vez por compra** antes de abrir la transacción. `200 { success: true, outcome }` con `outcome` ∈ `released` (canceló y devolvió stock, o ya estaba cancelada/expirada) · `held` (pago en curso o MP no respondió: no cancela) · `paid` (pago aprobado: se salda, no cancela) · `not_found` (ninguna venta con esos datos: no hace nada); agregado con precedencia `paid > held > released`. Alguna venta ajena (y no admin) → **403 `FORBIDDEN`** sin tocar nada. Rate limit de mutaciones. |
 | GET | `/api/orders/user?email=` | **Bearer** | Compras del usuario: `pagado` + transferencias con comprobante avisado (`origin='wa_confirmado'`, cualquier `payment_status`). Solo el dueño o un admin (ajeno → **403**). |
 | POST | `/api/orders/nudge` | **Bearer** | Registra el recordatorio de pago pendiente. `orderIds` deben ser uuids (si no → **400 `INVALID_ORDER_IDS`**). |
 | POST | `/api/orders/:id/cancel` | **Bearer** | Cancela una orden propia y restaura stock, total y por talle (ajena → **403**, inexistente → **404**, no MP → **409**). Antes consulta a MP sin retener conexión del pool: pago aprobado → se salda y **409**; pago en curso → `200 { released: false }` sin cancelar. |
@@ -359,7 +359,17 @@ Rate limit 60/min: cada request consume cuota de la API de Cloudinary.
   infraestructura (timeout, red, 5xx o 429 de Supabase) NO se cachea ni se toma por token inválido:
   responde 503 `AUTH_UNAVAILABLE` (o sigue anónimo en `optionalAuth`). Un token vacío, con espacios
   o caracteres de control, de más de 4096 caracteres o con `exp` vencido se descarta sin consultar.
+  **Presupuesto por IP** (S-005): como la caché negativa es por token, un script que inventa un
+  token distinto en cada request la esquivaría; por eso cada IP puede acumular como mucho 30 tokens
+  rechazados por minuto (en memoria, tope de 10 000 IPs). Pasado el tope, `authMiddleware` responde
+  **429 `TOO_MANY_INVALID_TOKENS`** con `Retry-After` y `optionalAuth` sigue como anónimo, ambos sin
+  consultar a Supabase.
   **Trade-off explícito**: un token revocado puede seguir siendo aceptado hasta que expire el TTL.
+- **Login y refresh** (`/api/auth/*`, S-001/S-002): una falla de Supabase Auth (429/5xx/timeout)
+  responde 503 `AUTH_UNAVAILABLE` con `Retry-After` y no suma al bloqueo por intentos (solo una
+  contraseña incorrecta suma). Una cookie de refresh con formato imposible se borra y da 401 sin
+  consultar a Supabase; el refresh tiene además un tope de 10 por minuto por cookie (hash SHA-256).
+- **Panel admin**: `/api/users` y `/api/admin/insights` tienen un tope extra de 240 req/min por IP.
 - **`adminMiddleware`**: debe ir después de `authMiddleware`; exige `req.user.role === 'admin'`
   (403 si no).
 - **Cobertura**: la cadena protege las escrituras de productos, **todo** el router de usuarios
@@ -581,7 +591,7 @@ acota los `GRANT` y **revoca `TRUNCATE`** (que no está sujeto a RLS). El backen
    la revocación inmediata.
 3. **Auditoría de dependencias**: no hay `npm audit` en un pipeline automático.
 4. **Rate limit y bloqueo de login en memoria de proceso**: correcto con una sola instancia
-   (Railway hoy); con más de una instancia hay que mover esos stores a algo compartido (Redis).
+   (Render hoy); con más de una instancia hay que mover esos stores a algo compartido (Redis).
    Los stores (`loginBruteforce`, `emailActionLimiter`) tienen tope duro de entradas y purga
    periódica (`utils/boundedStore.js`), pero se pierden en cada reinicio.
 
@@ -601,8 +611,9 @@ El frontend (`../../FRONT/damiana-bella`, repo propio) y este backend están **a
 - **Transferencias**: el front **no** inserta en `ventas` directo por Supabase (lo bloqueaba RLS);
   usa `POST /api/orders/transfer`, que corre con el pool del backend.
 - **Vuelta de MP sin pagar**: la `external_reference` que vuelve en la URL ya **no** son ids de
-  venta (es el id de compra). El front debe cancelar con `POST /api/orders/mp-cancel` usando los
-  `order_ids` que guardó al crear la preferencia (no parsear `external_reference`).
+  venta (es el id de compra). El front cancela con `POST /api/orders/mp-cancel { orderIds, purchaseRef }`:
+  los `order_ids` que guardó al crear la preferencia y, aparte, la `external_reference` como
+  `purchaseRef` (sirve aunque la pestaña no tenga nada guardado). `not_found` = no había reserva.
 - **Errores con `code`**: el checkout devuelve `code` estable (`OUT_OF_STOCK`, `SIZE_OUT_OF_STOCK`,
   `SIZE_UNAVAILABLE`, `SIZE_REQUIRED`, …) además de `message`; `PUT /api/products/:id` acepta
   `expectedUpdatedAt` y puede responder `409 PRODUCT_CHANGED`; `ventas.review_reason` y

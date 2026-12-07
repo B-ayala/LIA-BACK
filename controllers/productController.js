@@ -8,6 +8,7 @@ const { sendError } = require('../utils/httpResponses');
 const { destroyCloudinaryImage } = require('../utils/cloudinaryDestroy');
 const { resolveOriginalPrice } = require('../utils/productUpdateQuery');
 const { ACTIVE_REQUIREMENT_MESSAGES } = require('../utils/productPublishing');
+const { boundedInt } = require('../utils/boundedInt');
 
 const MAX_PAGE_SIZE = 100;
 const DEFAULT_PAGE_SIZE = 50;
@@ -49,12 +50,6 @@ const setAudienceHeaders = (res, includeInactive) => {
   if (includeInactive) res.setHeader('Cache-Control', 'private, no-store');
 };
 
-/** Entero saneado dentro de [min, max]; cae al default si no es válido. */
-const boundedInt = (raw, fallback, min, max) => {
-  const value = Number.parseInt(raw, 10);
-  if (!Number.isFinite(value)) return fallback;
-  return Math.min(Math.max(value, min), max);
-};
 
 /** Valores del INSERT de un producto (el body ya lo validó el schema Zod de la ruta). */
 const toInsertValues = (body) => {

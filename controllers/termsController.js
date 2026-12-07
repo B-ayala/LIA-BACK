@@ -60,13 +60,7 @@ const recordRegistrationAcceptance = async (req, res) => {
   try {
     const currentVersion = await TermsAcceptance.currentVersion();
     if (req.body.termsVersion === currentVersion) {
-      await TermsAcceptance.record({
-        userId: null,
-        buyerEmail: req.body.email,
-        termsVersion: currentVersion,
-        ip: req.ip,
-        context: TermsAcceptance.CONTEXT.REGISTRATION,
-      });
+      await TermsAcceptance.recordRegistration({ email: req.body.email, termsVersion: currentVersion, ip: req.ip });
     }
   } catch (error) {
     logger.error('terms_registration_not_saved', { code: error.code, message: error.message });

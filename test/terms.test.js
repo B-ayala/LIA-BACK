@@ -131,14 +131,23 @@ describe('POST /api/terms/accept', () => {
 describe('POST /api/terms/registration (público)', () => {
   const register = (body) => call('/api/terms/registration', { method: 'POST', body });
 
-  test('sin login: 204 y deja constancia con email, IP y contexto, sin usuario', async () => {
+  test('sin login: 204 y deja constancia con email, IP y contexto, atada a la cuenta recién creada', async () => {
     const response = await register({ email: 'Nueva@Example.test', termsVersion: DEFAULT_VERSION });
     assert.equal(response.status, 204);
-    const { params } = insertedRow();
-    assert.equal(params[0], null);
-    assert.equal(params[1], 'nueva@example.test');
-    assert.equal(params[3], DEFAULT_VERSION);
-    assert.equal(params[5], 'registration');
+    const { sql, params } = insertedRow();
+    assert.equal(params[0], 'nueva@example.test');
+    assert.equal(params[1], DEFAULT_VERSION);
+    assert.equal(params[4], 'registration');
+    assert.match(sql, /SELECT u\.id/, 'el user_id sale de auth.users, no del cliente');
+  });
+
+  test('S-003: solo cuentas creadas hace menos de 30 min y una sola constancia por cuenta y versión', async () => {
+    await register({ email: 'victima@example.test', termsVersion: DEFAULT_VERSION });
+    const { sql, params } = insertedRow();
+    assert.match(sql, /FROM auth\.users u/);
+    assert.match(sql, /u\.created_at > now\(\) - make_interval\(mins => \$4\)/);
+    assert.match(sql, /NOT EXISTS/);
+    assert.equal(params[3], 30);
   });
 
   test('NEGATIVO: una versión que no es la vigente responde igual 204 pero no guarda nada', async () => {

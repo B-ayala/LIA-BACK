@@ -65,6 +65,12 @@ class Order {
     return result.rows;
   }
 
+  /** Ventas de una compra de MP (la `external_reference` que MP devuelve en la URL). */
+  static async findByMpReference(reference) {
+    const result = await pool.query('SELECT * FROM public.ventas WHERE mp_external_reference = $1', [reference]);
+    return result.rows;
+  }
+
   /** Bloquea la fila de la orden para actualizarla dentro de una transacción. */
   static async findByIdForUpdate(client, id) {
     const result = await client.query('SELECT * FROM public.ventas WHERE id = $1::uuid FOR UPDATE', [id]);

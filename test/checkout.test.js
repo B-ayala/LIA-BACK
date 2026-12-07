@@ -351,7 +351,7 @@ describe('Número de pedido por compra', () => {
 
   test('"Mis compras" devuelve el número de pedido como número (o null en filas legacy)', async () => {
     const Order = require(abs('models/Order.js'));
-    await Order.findPurchasesByEmail('buyer@example.test', 10, 0);
+    await Order.findPurchases('email', 'buyer@example.test', 10, 0);
     const query = pool.queries.find((q) => q.sql.includes('LOWER(buyer_email)'));
     assert.match(query.sql, /order_number::int AS order_number/);
   });

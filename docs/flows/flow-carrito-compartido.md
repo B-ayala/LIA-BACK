@@ -21,10 +21,12 @@ Que quien inició sesión vea el mismo carrito en el celular y en la computadora
 - Cerrar sesión (o sesión vencida): el carrito de la cuenta se quita del navegador y vuelve al iniciar sesión.
 - Compra terminada: el carrito se vacía y se guarda vacío en la cuenta.
 - Dos dispositivos cambian a la vez: gana el último guardado.
+- Una línea con más de 20 unidades (tope del checkout) se guarda recortada a 20 en vez de rechazar el carrito entero (N-005).
 
 ## Errores esperados
 - Backend caído, sin la tabla o 5xx → el carrito sigue funcionando en ese navegador, sin sincronizar y sin mensaje.
 - Body inválido en `PUT` → 400 `VALIDATION_ERROR`, no se guarda.
+- Carrito de más de 128 KB (muchas líneas con muchas opciones) → 400 `VALIDATION_ERROR` con "El carrito es demasiado grande para guardarlo…"; un body de más de 160 KB ni se parsea → 413 `PAYLOAD_TOO_LARGE` (S-006). En ambos casos el carrito sigue en ese navegador.
 - Sin token → 401.
 
 ## Diagrama

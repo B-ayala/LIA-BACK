@@ -10,14 +10,29 @@ const RELEASED_STATUSES = ['expirado', 'cancelado'];
 const AMOUNT_MISMATCH = -1;
 
 // Columna → migración que la crea (aviso de arranque si falta alguna).
-const PAYMENT_COLUMN_MIGRATIONS = {
-  mp_external_reference: '2026-10-13_payment_reconciliation_and_schema_hardening.sql',
-  mp_payment_id: '2026-10-13_payment_reconciliation_and_schema_hardening.sql',
-  oversold: '2026-10-13_payment_reconciliation_and_schema_hardening.sql',
-  review_reason: '2026-10-14_add_review_reason_to_ventas.sql',
-  order_number: '2026-10-27_order_number_and_withdrawal_requests.sql',
+// Columnas que el código usa y que NO están en el esquema base (db/migracion-nueva-cuenta/
+// 01_schema_public.sql): las agrega cada script de db/migrations. Si falta una, el arranque
+// lo avisa con el script exacto (pasó tras mudar la base de cuenta: ventas.user_id, 29/09).
+const REQUIRED_COLUMNS = {
+  ventas: {
+    paid_at: '2026-09-18_add_status_timestamps_to_ventas.sql',
+    dispatched_at: '2026-09-18_add_status_timestamps_to_ventas.sql',
+    cancelled_at: '2026-09-18_add_status_timestamps_to_ventas.sql',
+    user_id: '2026-09-18_add_user_id_to_ventas.sql',
+    idempotency_key: '2026-10-06_idempotency_key.sql',
+    mp_external_reference: '2026-10-13_payment_reconciliation_and_schema_hardening.sql',
+    mp_payment_id: '2026-10-13_payment_reconciliation_and_schema_hardening.sql',
+    oversold: '2026-10-13_payment_reconciliation_and_schema_hardening.sql',
+    review_reason: '2026-10-14_add_review_reason_to_ventas.sql',
+    order_number: '2026-10-27_order_number_and_withdrawal_requests.sql',
+  },
+  productos: {
+    hover_image_enabled: '2026-09-28_add_hover_image_enabled_to_productos.sql',
+    transfer_price: '2026-10-30_add_transfer_price_to_productos.sql',
+  },
 };
-const PAYMENT_COLUMNS = Object.keys(PAYMENT_COLUMN_MIGRATIONS);
+const REQUIRED_PAIRS = Object.entries(REQUIRED_COLUMNS)
+  .flatMap(([table, columns]) => Object.keys(columns).map((column) => ({ table, column })));
 
 // Filtro de estado para setReviewReason.
 const STATUS_FILTER = { paid: 'paid', unpaid: 'unpaid' };
@@ -230,16 +245,20 @@ class OrderPayment {
   }
 
   /** Columnas de conciliación que faltan en `ventas`, con la migración que las crea. */
+  /**
+   * Columnas requeridas que faltan en la base, con el script que las crea.
+   * @returns {Promise<Array<{table: string, column: string, migration: string}>>}
+   */
   static async findMissingPaymentColumns() {
     const result = await pool.query(
-      `SELECT column_name FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name = 'ventas' AND column_name = ANY($1)`,
-      [PAYMENT_COLUMNS]
+      `SELECT table_name, column_name FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = ANY($1) AND column_name = ANY($2)`,
+      [Object.keys(REQUIRED_COLUMNS), REQUIRED_PAIRS.map((pair) => pair.column)]
     );
-    const present = new Set(result.rows.map((row) => row.column_name));
-    return PAYMENT_COLUMNS
-      .filter((column) => !present.has(column))
-      .map((column) => ({ column, migration: PAYMENT_COLUMN_MIGRATIONS[column] }));
+    const present = new Set(result.rows.map((row) => `${row.table_name}.${row.column_name}`));
+    return REQUIRED_PAIRS
+      .filter(({ table, column }) => !present.has(`${table}.${column}`))
+      .map(({ table, column }) => ({ table, column, migration: REQUIRED_COLUMNS[table][column] }));
   }
 }
 

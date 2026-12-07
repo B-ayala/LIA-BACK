@@ -86,6 +86,26 @@ class User {
   }
 
   /**
+   * Rol del usuario a modificar y si quien actúa es el usuario principal (una sola consulta).
+   * @returns {Promise<{targetIsAdmin: boolean, targetIsOwner: boolean, actorIsOwner: boolean}>}
+   */
+  static async adminGuardInfo(client, id, actor) {
+    const { rows } = await client.query(
+      `SELECT
+         COALESCE((SELECT role = 'admin' FROM public.profiles WHERE id = $1), false)   AS target_is_admin,
+         COALESCE((SELECT is_owner FROM public.profiles WHERE id = $1), false)         AS target_is_owner,
+         COALESCE((SELECT is_owner FROM public.profiles WHERE id = $2::uuid), false)   AS actor_is_owner`,
+      [id, actor || null]
+    );
+    const row = rows[0] || {};
+    return {
+      targetIsAdmin: Boolean(row.target_is_admin),
+      targetIsOwner: Boolean(row.target_is_owner),
+      actorIsOwner: Boolean(row.actor_is_owner),
+    };
+  }
+
+  /**
    * Actualizar perfil de usuario
    */
   static async findByIdAndUpdate(id, updateData, actor) {
@@ -114,12 +134,13 @@ class User {
           throw new Error('El rol debe ser "user" o "admin"');
         }
         if (role !== 'admin') {
-          const ownerCheck = await client.query(
-            'SELECT is_owner FROM public.profiles WHERE id = $1',
-            [id]
-          );
-          if (ownerCheck.rows[0]?.is_owner) {
+          const guard = await User.adminGuardInfo(client, id, actor);
+          if (guard.targetIsOwner) {
             throw new Error('No se le puede quitar el rol admin al usuario principal');
+          }
+          // Un admin cualquiera no puede degradar a otro (ni a sí mismo): solo el principal.
+          if (guard.targetIsAdmin && !guard.actorIsOwner) {
+            throw new Error('Solo el usuario principal puede quitarle el rol admin a un administrador');
           }
         }
         updates.push(`role = $${paramCount}`);
@@ -207,12 +228,13 @@ class User {
       await client.query('BEGIN');
       await setTransactionActor(client, actor);
 
-      const ownerCheck = await client.query(
-        'SELECT is_owner FROM public.profiles WHERE id = $1',
-        [id]
-      );
-      if (ownerCheck.rows[0]?.is_owner) {
+      const guard = await User.adminGuardInfo(client, id, actor);
+      if (guard.targetIsOwner) {
         throw new Error('No se puede eliminar al usuario principal');
+      }
+      // Un admin cualquiera no puede borrar a otro admin (ni su propia cuenta): solo el principal.
+      if (guard.targetIsAdmin && !guard.actorIsOwner) {
+        throw new Error('Solo el usuario principal puede eliminar a un administrador');
       }
 
       // Borrado defensivo del perfil (por si no hubiera FK con ON DELETE CASCADE).

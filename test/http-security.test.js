@@ -194,6 +194,83 @@ describe('Sesión: cookie, refresh y revocación (pruebas A y 15)', () => {
   });
 });
 
+describe('S-001/S-002 (auditoría 2026-12-05): cuota de Supabase Auth y borrado de la cookie', () => {
+  const upstream = (status) => () => ({ status, json: { error_code: status === 429 ? 'over_request_rate_limit' : 'unexpected_failure' } });
+  const fromIp = (ip, extra = {}) => ({ ...TRUSTED, 'X-Forwarded-For': ip, ...extra });
+  const setCookie = (headers) => [].concat(headers['set-cookie'] || []).join(';');
+
+  for (const upstreamStatus of [429, 500, 503]) {
+    test(`NEGATIVO: refresh con ${upstreamStatus} de Supabase -> 503 + Retry-After y NO borra la cookie`, async () => {
+      supabaseBehavior = upstream(upstreamStatus);
+      const { status, headers, body } = await rawRequest('POST', '/api/auth/refresh', {
+        headers: fromIp(`203.0.113.${upstreamStatus % 250}`, { Cookie: 'sb_refresh_token=refresh-vigente' }),
+      });
+      assert.equal(status, 503);
+      assert.equal(body.code, 'AUTH_UNAVAILABLE');
+      assert.ok(headers['retry-after']);
+      assert.equal(setCookie(headers).includes('sb_refresh_token='), false, 'la sesión sigue viva');
+    });
+
+    test(`NEGATIVO: login con ${upstreamStatus} de Supabase -> 503 y no suma intentos fallidos`, async () => {
+      supabaseBehavior = upstream(upstreamStatus);
+      const email = `cuota${upstreamStatus}@example.test`;
+      for (let i = 0; i < 6; i += 1) {
+        const { status, body } = await rawRequest('POST', '/api/auth/login', {
+          headers: fromIp(`198.18.${upstreamStatus % 250}.${i}`), body: { email, password: 'correcta' },
+        });
+        assert.equal(status, 503, `intento ${i}`);
+        assert.equal(body.code, 'AUTH_UNAVAILABLE');
+      }
+      supabaseBehavior = defaultBehavior;
+      const ok = await rawRequest('POST', '/api/auth/login', { headers: fromIp(`198.18.${upstreamStatus % 250}.99`), body: { email, password: 'correcta' } });
+      assert.equal(ok.status, 200, 'la cuenta no quedó bloqueada por la caída de Supabase');
+    });
+  }
+
+  test('NEGATIVO: un captcha fallido no suma al bloqueo; solo invalid_credentials cuenta', async () => {
+    supabaseBehavior = () => ({ status: 400, json: { error_code: 'captcha_failed' } });
+    const email = 'captcha@example.test';
+    for (let i = 0; i < 6; i += 1) {
+      await rawRequest('POST', '/api/auth/login', { headers: fromIp(`198.19.0.${i}`), body: { email, password: 'correcta' } });
+    }
+    supabaseBehavior = defaultBehavior;
+    const ok = await rawRequest('POST', '/api/auth/login', { headers: fromIp('198.19.0.99'), body: { email, password: 'correcta' } });
+    assert.equal(ok.status, 200);
+  });
+
+  test('NEGATIVO: una cookie con formato imposible no llega a Supabase y se borra', async () => {
+    const { status, headers } = await rawRequest('POST', '/api/auth/refresh', {
+      headers: fromIp('203.0.113.200', { Cookie: 'sb_refresh_token=%3Cscript%3E' }),
+    });
+    assert.equal(status, 401);
+    assert.equal(supabaseCalls.length, 0);
+    assert.match(setCookie(headers), /sb_refresh_token=;/);
+  });
+
+  test('NEGATIVO: el mismo refresh token desde muchas IPs se corta por token (429)', async () => {
+    supabaseBehavior = upstream(400);
+    const statuses = [];
+    for (let i = 0; i < 12; i += 1) {
+      statuses.push((await rawRequest('POST', '/api/auth/refresh', {
+        headers: fromIp(`192.0.2.${i}`, { Cookie: 'sb_refresh_token=token-repetido-123' }),
+      })).status);
+    }
+    assert.equal(statuses.filter((s) => s === 429).length, 2, statuses.join(','));
+  });
+
+  test('POSITIVO: el borrado de la cookie lleva los mismos atributos (SameSite=None; Secure; HttpOnly; Path)', async () => {
+    supabaseBehavior = () => ({ status: 204, json: null });
+    const { headers } = await rawRequest('POST', '/api/auth/logout', { headers: fromIp('203.0.113.201', { Authorization: 'Bearer access-new' }) });
+    const cleared = setCookie(headers);
+    assert.match(cleared, /sb_refresh_token=;/);
+    assert.match(cleared, /SameSite=None/i);
+    assert.match(cleared, /Secure/i);
+    assert.match(cleared, /HttpOnly/i);
+    assert.match(cleared, /Path=\/api\/auth/i);
+    assert.match(cleared, /Expires=Thu, 01 Jan 1970/i);
+  });
+});
+
 describe('Recuperación de contraseña y enumeración de usuarios', () => {
   test('NEGATIVO: forgot-password responde igual exista o no la cuenta', async () => {
     supabaseBehavior = (call) => (call.body.email.startsWith('existe')

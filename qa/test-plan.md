@@ -652,13 +652,13 @@ Esperado: 200 con `db`, `concurrency`, `rateLimit`, `caches`; responde incluso s
 Resultado: OK (2026-08-08 — responde durante el burst, queda fuera del bulkhead)
 
 ID: TC-191
-Caso: Apagado ordenado ante SIGTERM (deploy de Railway)
+Caso: Apagado ordenado ante SIGTERM (deploy de Render)
 Tipo: failure / operación
 Pasos:
   1. Levantar el backend y emitir SIGTERM
 Esperado: log `shutdown_started` → `shutdown_completed`, exit 0, pool cerrado
 Resultado: OK (2026-08-08 — en Windows se verificó emitiendo la señal desde el
-  proceso, porque el SO no tiene SIGTERM real; en Railway/Linux es nativo)
+  proceso, porque el SO no tiene SIGTERM real; en Render/Linux es nativo)
 
 ID: TC-192
 Caso: Doble submit del checkout no duplica órdenes ni descuenta stock dos veces
@@ -2067,3 +2067,25 @@ ID: TC-493 — Caso: tanda C, cabeceras de caché del catálogo. Tipo: edge. Esp
 ID: TC-494 — Caso: checkout con una cuenta que no aceptó la versión vigente de los Términos. Tipo: regression. Esperado: la compra se crea (201); sin constancia en terms_acceptances. Reemplaza el comportamiento de TC-427. Resultado: ok (test/checkout.test.js).
 ID: TC-495 — Caso: carrito guardado por cuenta, `GET /api/cart` y `PUT /api/cart`. Tipo: happy / security / edge / failure. Esperado: sin token 401; cuenta nueva devuelve vacío; guarda y devuelve lo guardado con `productId` como texto; cada cuenta ve solo su carrito; vacío se guarda vacío; 400 `VALIDATION_ERROR` sin escribir ante claves desconocidas (p. ej. precio o `userId`), cantidad 0, decimal o mayor a 100, más opciones que unidades, producto repetido, más de 50 productos, id vacío; base caída 500. Resultado: ok con base simulada (test/cart.test.js, 18 casos).
 ID: TC-496 — Caso: script SQL `2026-11-14_create_carts.sql` en la base real (tabla, CHECK, RLS sin policies, borrado en cascada al eliminar la cuenta). Tipo: integration. Resultado: no probado (el script no se aplicó todavía).
+
+## Auditoría juez: correcciones del back (2026-12-05)
+
+Alcance: N-001, N-002, N-005, N-007, N-010, N-011, N-012, N-014, N-016, N-017, N-018 y S-001 a S-006. N-006 (costo del correo duplicado) queda fuera por decisión del dueño. Los "ok" son con base y Supabase simulados (`npm test`, 671 casos); los scripts SQL del día no se aplicaron todavía.
+
+ID: TC-497 — Caso: N-001, `mp-cancel` con `{ orderIds, purchaseRef }`. Tipo: happy / edge. Esperado: ids de la pestaña → libera esas ventas del usuario; solo `purchaseRef` (uuid de la compra que MP devuelve en `external_reference`) → busca por `mp_external_reference` y libera; ningún dato encontrado → 200 `outcome: 'not_found'` sin tocar stock; array suelto (formato viejo) sigue andando. Resultado: ok (qa/unit/settlementAndCancellation.test.js).
+ID: TC-498 — Caso: N-001, body inválido en `mp-cancel`. Tipo: security. Esperado: ids que no son uuid, `purchaseRef` que no es uuid, o ni ids ni referencia → 400 sin consultar la base; ventas de otro usuario no se liberan (403). Resultado: ok (test/security-pass2.test.js, qa/unit/settlementAndCancellation.test.js).
+ID: TC-499 — Caso: S-001, Supabase Auth responde 429/5xx/timeout en login y refresh. Tipo: failure. Esperado: 503 `AUTH_UNAVAILABLE` con `Retry-After`; no suma al bloqueo por intentos ni borra la cookie de refresh. Contraseña incorrecta → 401 y sí suma. Resultado: ok (test/http-security.test.js).
+ID: TC-500 — Caso: S-002, cookie de refresh con formato imposible (espacios, 2 caracteres, 600 caracteres). Tipo: security. Esperado: 401, cookie borrada con las mismas opciones (path, sameSite, secure) y sin llamada a Supabase; 11.° refresh por minuto con la misma cookie → 429. Resultado: ok (test/http-security.test.js).
+ID: TC-501 — Caso: S-003, `POST /api/terms/registration` para una cuenta vieja, inexistente o que ya tiene constancia. Tipo: security. Esperado: 200 genérico sin insertar nada; cuenta creada hace menos de 30 min sin constancia → inserta una vez. Resultado: ok (test/terms.test.js).
+ID: TC-502 — Caso: S-005, 31 tokens bien formados pero inventados desde la misma IP en un minuto. Tipo: security. Esperado: los primeros 30 → 401 consultando a Supabase; el 31.° → 429 `TOO_MANY_INVALID_TOKENS` con `Retry-After` y sin consulta; otra IP y un token válido no se ven afectados; en rutas con `optionalAuth` sigue como anónimo sin consultar. Resultado: ok (test/auth-cache.test.js).
+ID: TC-503 — Caso: S-006 / N-005, carrito con una línea de 25 unidades y carrito de más de 128 KB. Tipo: edge. Esperado: la línea se guarda recortada a 20 (cantidad y opciones); el carrito grande → 400 `VALIDATION_ERROR` con "El carrito es demasiado grande…" en `details` y sin escribir; body de más de 160 KB → 413 `PAYLOAD_TOO_LARGE`. Resultado: ok (test/cart.test.js); el 413 no se probó (lo da el parser de `server.js`).
+ID: TC-504 — Caso: límite por IP del panel. Tipo: security. Esperado: más de 240 requests por minuto desde una IP a `/api/users` o `/api/admin/insights` → 429. Resultado: no probado (configuración de `server.js`).
+ID: TC-505 — Caso: N-010, "Pedidos de hoy" con una compra de 3 productos y un producto borrado. Tipo: edge. Esperado: cuenta 1 pedido (por `order_number`; ventas viejas sin número, por email + minuto); los productos borrados aparecen cada uno con su nombre. Resultado: no probado (cambio de SQL en `models/Insights.js` sin test automático; probar con base real).
+ID: TC-506 — Caso: N-011, `GET /api/users?limit=-1&offset=-5`, `/api/users/abc`, admin no principal que degrada o borra a otro admin. Tipo: edge / security. Esperado: paginado acotado (sin 500); 400 `INVALID_ID`; 403 con mensaje humano; el usuario principal sí puede. Resultado: ok (test/users-admin-guard.test.js).
+ID: TC-507 — Caso: N-012, código de arrepentimiento 10000 y cambio de año. Tipo: edge. Esperado: `ARR-2026-10000` sin truncar; el 1 de enero (hora de Argentina) arranca en `ARR-2027-0001`. Resultado: no probado (script SQL `2026-12-05_withdrawal_code_per_year.sql` sin aplicar).
+ID: TC-508 — Caso: N-016, `GET /api/products/:id` y `/catalog` públicos. Tipo: security. Esperado: solo las columnas de `PUBLIC_PRODUCT_COLUMNS`; el listado admin sigue trayendo todo. Resultado: ok (test/catalog-products.test.js).
+ID: TC-509 — Caso: N-017, arrancar con una base sin `ventas.mp_reference` o `productos.transfer_price`. Tipo: failure. Esperado: log de error con `tabla.columna` y el script SQL que la crea. Resultado: ok (test/schema-check.test.js).
+ID: TC-510 — Caso: N-014, las constantes del front y del back coinciden (15 min MP, 5 h transferencia, 24 h retención, 20 por línea). Tipo: regression. Esperado: el test falla si alguien cambia una sola. Resultado: ok (test/front-back-constants.test.js; se saltea si el front no está en `../../FRONT/damiana-bella`).
+ID: TC-511 — Caso: N-002, script SQL `2026-12-05_contact_messages_backend_only.sql` aplicado. Tipo: security. Esperado: con la anon key no se puede leer ni insertar en `contact_messages`; el formulario de contacto (por la API) sigue funcionando. Resultado: no probado (sin aplicar).
+ID: TC-512 — Caso: N-007, script SQL `2026-12-05_productos_stock_not_null.sql`. Tipo: integration. Esperado: los `stock` null pasan a 0; un insert sin stock queda en 0; un update a null falla. Resultado: no probado (sin aplicar).
+ID: TC-513 — Caso: N-018, función `reorder_product_card_options`. Tipo: integration / concurrencia. Esperado: reordena todo en una transacción; un id inexistente no deja el orden mezclado; con RLS, un usuario no admin no puede reordenar. Resultado: no probado (sin aplicar).

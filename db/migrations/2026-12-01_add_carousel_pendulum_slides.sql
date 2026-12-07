@@ -8,9 +8,15 @@
 -- toda la configuración (textos, colores, velocidad, logo) en `design` (jsonb).
 --
 -- FIX
--- Si la columna `kind` tiene un CHECK que solo admite 'image' y 'banner', se
--- reemplaza por uno que también admite 'pendulum'. El nombre del CHECK
--- original no está versionado en el repo, así que se busca por definición.
+-- Dos CHECK de la tabla solo contemplan 'image' y 'banner' (definiciones
+-- leídas de la base el 2026-12-01):
+--   carousel_images_kind_check:   kind IN ('image', 'banner')
+--   carousel_images_design_check: image => design NULL;
+--                                 banner => design NOT NULL y <= 32 KB
+-- Se reemplazan ambos por nombre, conservando las reglas de image y banner y
+-- sumando pendulum con las mismas que banner (design obligatorio, <= 32 KB;
+-- un péndulo completo con 8 pares ocupa ~3 KB).
+-- carousel_images_navbar_color_check no se toca.
 --
 -- SEGURIDAD
 -- No cambia RLS ni GRANTs: la escritura sigue siendo solo admin. El front
@@ -18,33 +24,32 @@
 -- https), así que un JSON adulterado no puede inyectar nada en la página.
 --
 -- CÓMO APLICAR
---  Supabase → SQL Editor → pegar y ejecutar. Es idempotente y transaccional.
---  Después: NOTIFY pgrst, 'reload schema'; (incluido abajo).
+--  Supabase → SQL Editor → pegar y ejecutar. Es idempotente y transaccional:
+--  si algo falla no queda nada a medias.
+--
+-- ROLLBACK (solo si no hay filas 'pendulum'; si las hay, borrarlas antes)
+--  Recrear los dos CHECK con las definiciones originales de arriba.
 -- ============================================================================
 
 BEGIN;
 
-DO $$
-DECLARE
-  constraint_row record;
-BEGIN
-  FOR constraint_row IN
-    SELECT con.conname
-    FROM pg_constraint con
-    JOIN pg_class rel ON rel.oid = con.conrelid
-    JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
-    WHERE nsp.nspname = 'public'
-      AND rel.relname = 'carousel_images'
-      AND con.contype = 'c'
-      AND pg_get_constraintdef(con.oid) ILIKE '%kind%'
-  LOOP
-    EXECUTE format('ALTER TABLE public.carousel_images DROP CONSTRAINT %I', constraint_row.conname);
-  END LOOP;
-END $$;
+ALTER TABLE public.carousel_images DROP CONSTRAINT IF EXISTS carousel_images_kind_check;
+ALTER TABLE public.carousel_images DROP CONSTRAINT IF EXISTS carousel_images_design_check;
 
 ALTER TABLE public.carousel_images
   ADD CONSTRAINT carousel_images_kind_check
   CHECK (kind IN ('image', 'banner', 'pendulum'));
+
+ALTER TABLE public.carousel_images
+  ADD CONSTRAINT carousel_images_design_check
+  CHECK (
+    (kind = 'image' AND design IS NULL)
+    OR (
+      kind IN ('banner', 'pendulum')
+      AND design IS NOT NULL
+      AND pg_column_size(design) <= 32768
+    )
+  );
 
 COMMIT;
 

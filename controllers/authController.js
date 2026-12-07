@@ -30,7 +30,7 @@ const isProduction = () => process.env.NODE_ENV === 'production';
 
 /**
  * Front y back viven en dominios distintos en producción (liaa.com.ar vs
- * Railway): sin `SameSite=None` la cookie no viaja en un fetch cross-site. En
+ * Render): sin `SameSite=None` la cookie no viaja en un fetch cross-site. En
  * desarrollo, front y back comparten "site" (localhost, cualquier puerto), así
  * que `Lax` alcanza y evita depender de HTTPS en local.
  */
@@ -45,8 +45,21 @@ const refreshCookieOptions = () => ({
 const setRefreshCookie = (res, refreshToken) =>
   res.cookie(REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions());
 
+// El borrado tiene que llevar los MISMOS atributos con que se creó (SameSite=None; Secure en
+// producción): si no, el navegador lo trata como otra cookie y la de sesión sigue viajando.
 const clearRefreshCookie = (res) =>
-  res.clearCookie(REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
+  res.clearCookie(REFRESH_COOKIE_NAME, { ...refreshCookieOptions(), maxAge: undefined });
+
+// Los refresh tokens de Supabase son cadenas opacas (base64url; se admite `.` por si pasan a
+// formato JWT). Un valor con otra forma no se reenvía: ahorra una llamada a la cuota de Auth.
+const REFRESH_TOKEN_PATTERN = /^[A-Za-z0-9._-]{8,512}$/;
+const isPlausibleRefreshToken = (token) => typeof token === 'string' && REFRESH_TOKEN_PATTERN.test(token);
+
+const HTTP_TOO_MANY_REQUESTS = 429;
+const HTTP_SERVER_ERROR = 500;
+
+/** 429 o 5xx de Supabase Auth: es la cuota o una caída, no un problema de la sesión ni de la clave. */
+const isAuthUpstreamFailure = (status) => status === HTTP_TOO_MANY_REQUESTS || status >= HTTP_SERVER_ERROR;
 
 const requestSupabaseToken = async (grantType, body) => {
   const response = await fetchWithTimeout(`${SUPABASE_URL}/auth/v1/token?grant_type=${grantType}`, {
@@ -55,7 +68,7 @@ const requestSupabaseToken = async (grantType, body) => {
     body: JSON.stringify(body),
   });
   const data = await response.json().catch(() => null);
-  return { ok: response.ok, data };
+  return { ok: response.ok, status: response.status, data };
 };
 
 const buildUserPayload = (profile) => ({
@@ -71,8 +84,8 @@ const serviceUnavailable = (res) =>
 // Mismo 503 que `authMiddleware` ante una falla de Auth: el front lo trata como
 // transitorio (no cierra la sesión) y `Retry-After` indica cuándo reintentar.
 const AUTH_RETRY_AFTER_SECONDS = 2;
-const respondAuthTimeout = (res, logEvent) => {
-  logger.warn(logEvent);
+const respondAuthTimeout = (res, logEvent, meta) => {
+  logger.warn(logEvent, meta);
   res.setHeader('Retry-After', AUTH_RETRY_AFTER_SECONDS);
   return serviceUnavailable(res);
 };
@@ -84,6 +97,14 @@ const invalidCredentials = (res) =>
 // que no permiten enumerar cuentas: el front los usa para guiar al usuario.
 const SUPABASE_EMAIL_NOT_CONFIRMED = 'email_not_confirmed';
 const SUPABASE_CAPTCHA_FAILED = 'captcha_failed';
+const SUPABASE_INVALID_CREDENTIALS = 'invalid_credentials';
+// Versiones de GoTrue sin `error_code` informan la clave incorrecta como `invalid_grant`.
+const SUPABASE_LEGACY_INVALID_GRANT = 'invalid_grant';
+
+/** Solo una clave incorrecta suma al bloqueo por fuerza bruta (no captcha, cuota ni cuenta sin confirmar). */
+const isWrongPassword = (data) =>
+  data?.error_code === SUPABASE_INVALID_CREDENTIALS
+  || (!data?.error_code && data?.error === SUPABASE_LEGACY_INVALID_GRANT);
 
 const loginFailureResponse = (res, supabaseErrorCode) => {
   if (supabaseErrorCode === SUPABASE_EMAIL_NOT_CONFIRMED) {
@@ -130,6 +151,8 @@ const maxAttemptsResponse = (res, retryAfterSeconds) => {
  *          en el body para que el frontend lo guarde solo en memoria.
  * @route   POST /api/auth/login
  */
+exports.REFRESH_COOKIE_NAME = REFRESH_COOKIE_NAME;
+
 exports.login = async (req, res) => {
   try {
     const { email, password, captchaToken } = req.body;
@@ -152,16 +175,16 @@ exports.login = async (req, res) => {
 
     if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return serviceUnavailable(res);
 
-    const { ok, data } = await requestSupabaseToken('password', {
+    const { ok, status, data } = await requestSupabaseToken('password', {
       email,
       password,
       ...captchaMeta(captchaToken),
     });
+    if (isAuthUpstreamFailure(status)) {
+      return respondAuthTimeout(res, 'auth_login_upstream_unavailable', { upstreamStatus: status });
+    }
     if (!ok || !data?.access_token || !data?.refresh_token) {
-      // Un captcha fallido o una cuenta sin confirmar no cuentan como intento de adivinar la clave.
-      if (data?.error_code !== SUPABASE_CAPTCHA_FAILED && data?.error_code !== SUPABASE_EMAIL_NOT_CONFIRMED) {
-        recordFailure(email);
-      }
+      if (isWrongPassword(data)) recordFailure(email);
       logger.warn('auth_login_failed_credentials', { supabaseErrorCode: data?.error_code });
       return loginFailureResponse(res, data?.error_code);
     }
@@ -200,10 +223,18 @@ exports.refresh = async (req, res) => {
     if (!refreshToken) {
       return res.status(401).json({ success: false, message: 'No hay sesión activa' });
     }
+    if (!isPlausibleRefreshToken(refreshToken)) {
+      clearRefreshCookie(res);
+      return res.status(401).json({ success: false, message: 'Sesión expirada, iniciá sesión de nuevo' });
+    }
 
     if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return serviceUnavailable(res);
 
-    const { ok, data } = await requestSupabaseToken('refresh_token', { refresh_token: refreshToken });
+    const { ok, status, data } = await requestSupabaseToken('refresh_token', { refresh_token: refreshToken });
+    // Cuota agotada o Supabase caído: la sesión sigue siendo válida, no se borra la cookie.
+    if (isAuthUpstreamFailure(status)) {
+      return respondAuthTimeout(res, 'auth_refresh_upstream_unavailable', { upstreamStatus: status });
+    }
     if (!ok || !data?.access_token || !data?.refresh_token || !data?.user?.id) {
       clearRefreshCookie(res);
       return res.status(401).json({ success: false, message: 'Sesión expirada, iniciá sesión de nuevo' });
@@ -246,7 +277,7 @@ const supabaseLogout = (accessToken) =>
  */
 const revokeSession = async (accessToken, refreshToken) => {
   if (accessToken && (await supabaseLogout(accessToken)).ok) return;
-  if (!refreshToken) return;
+  if (!isPlausibleRefreshToken(refreshToken)) return;
 
   const { ok, data } = await requestSupabaseToken('refresh_token', { refresh_token: refreshToken });
   if (ok && data?.access_token) await supabaseLogout(data.access_token);

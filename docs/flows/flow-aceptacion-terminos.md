@@ -20,11 +20,13 @@ Dejar constancia de qué versión de los Términos aceptó cada cuenta, y pedir 
 
 ## Pasos principales (happy path)
 1. **Registro:** el cliente tilda "Acepto los Términos y la Política de privacidad". El front crea la cuenta con `terms_version` y `terms_accepted_at` en los datos del usuario y envía `POST /api/terms/registration` (constancia con IP).
-2. **Pago:** el checkout ya NO pide ni muestra los términos; se aceptan solo al crear la cuenta.
+2. **Pago:** si la cuenta ya aceptó la versión vigente, el checkout no muestra nada. Si el admin publicó una versión nueva después (N-004), el front consulta `GET /api/terms/status` al entrar al checkout y bloquea el botón de pago con el aviso "Revisar y aceptar": abre los Términos en un modal y, al aceptar, llama `POST /api/terms/accept` (constancia `reacceptance`) y habilita el pago. Si la consulta falla, no se bloquea la compra.
 3. **Checkout:** el backend NO bloquea la compra por los términos. Si la cuenta ya había aceptado la versión vigente (tilde del registro o `POST /api/terms/accept`), guarda una fila `checkout` con el N° de pedido y la versión que fija el servidor; si no la había aceptado, la compra sigue y no se registra constancia.
 
 ## Caminos alternativos
-- Si el admin publica una versión nueva: `POST /api/terms/accept` con la versión vieja responde 409 `TERMS_VERSION_OUTDATED`. Las compras siguen sin bloquearse; solo dejan de registrar constancia hasta que la cuenta acepte la nueva.
+- Si el admin publica una versión nueva: `POST /api/terms/accept` con la versión vieja responde 409 `TERMS_VERSION_OUTDATED`. El bloqueo de la re-aceptación es solo del front: el backend sigue sin rechazar compras por los términos (un cliente que no use la tienda podría comprar sin re-aceptar; esa compra queda sin constancia).
+- Si el cliente cierra el modal sin aceptar, el pago sigue bloqueado y puede volver a abrirlo desde el aviso.
+- `POST /api/terms/registration` solo guarda la constancia si la cuenta se creó hace menos de 30 minutos y todavía no tiene constancia de esa versión (S-003); en cualquier otro caso responde igual, sin guardar.
 - Si falla `POST /api/terms/registration`: el registro sigue (es solo evidencia).
 
 ## Errores esperados
@@ -59,5 +61,5 @@ sequenceDiagram
 
 ## Seguridad
 - La versión que se guarda y la que se compara las decide el servidor; el body del cliente no la fija.
-- `/api/terms/registration` es público y solo deja evidencia: nunca habilita una compra, así que no se puede falsificar una aceptación a nombre de otra persona.
+- `/api/terms/registration` es público y solo deja evidencia: nunca habilita una compra. Para que no sirva para fabricar constancias a nombre de otro email, inserta desde `auth.users` (la cuenta tiene que existir), solo dentro de los 30 minutos posteriores a crearla y una vez por versión.
 - El texto editable se muestra sin HTML crudo; solo se enlazan rutas internas (`/…`) y `https://`.

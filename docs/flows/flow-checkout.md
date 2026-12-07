@@ -174,12 +174,17 @@ Ver "Idempotencia del checkout" arriba. Resumen operativo:
   Es best-effort: si falla, el sweep de 5 h expira la orden igual. Idempotente (solo
   actúa sobre órdenes `transfer` que sigan `pendiente`).
 - **Usuario vuelve sin pagar (failure):** CheckoutResult llama
-  `POST /api/orders/mp-cancel { orderIds }` con los `order_ids` guardados (la `external_reference`
-  de la URL ya no son ids de venta). El backend consulta a MP **una vez por compra**, sin retener
-  conexión del pool, y responde `outcome`:
+  `POST /api/orders/mp-cancel { orderIds, purchaseRef }`: `orderIds` son los ids de venta guardados
+  en la pestaña (puede ir vacío si volvió en otra pestaña) y `purchaseRef` es la `external_reference`
+  de la URL (uuid de la compra, NO ids de venta). Ambos se validan como uuid y tiene que venir al
+  menos uno (si no, 400 `INVALID_ORDER_IDS`); el array suelto del formato anterior se sigue aceptando.
+  El backend junta las ventas por id y por `mp_external_reference`, consulta a MP **una vez por
+  compra**, sin retener conexión del pool, y responde `outcome`:
   - `released` → `'cancelado'` + stock restaurado (o ya estaba cancelada/expirada);
   - `held` → hay un pago en curso o MP no respondió: la reserva se mantiene;
-  - `paid` → hay un pago aprobado: se salda (`'pagado'`) y no se cancela.
+  - `paid` → hay un pago aprobado: se salda (`'pagado'`) y no se cancela;
+  - `not_found` → no hay ventas con esos datos: no se toca nada y la pantalla no dice que liberó
+    la reserva (antes esto contaba como `released` y el stock quedaba retenido hasta el sweep de 15 min).
   Precedencia del agregado: `paid > held > released`. Alguna venta ajena → 403 sin tocar nada.
   `POST /api/orders/:id/cancel` sigue disponible para una orden puntual (mismo criterio).
   Tras cancelar, si ya no queda ninguna venta `pendiente` con esa `mp_preference_id`, se **expira

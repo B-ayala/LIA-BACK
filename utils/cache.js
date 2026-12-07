@@ -2,7 +2,7 @@
  * Caché en memoria con TTL y *single-flight* (coalescing de requests).
  *
  * Por qué en memoria y no Redis: el backend corre hoy como una única instancia
- * en Railway y los datos cacheados son de baja volatilidad y no sensibles
+ * en Render y los datos cacheados son de baja volatilidad y no sensibles
  * (catálogo público y agregados de analítica). Sumar Redis agregaría una
  * dependencia crítica más sin beneficio real a esta escala.
  *

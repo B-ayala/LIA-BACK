@@ -26,6 +26,10 @@ const PICKUP_SHIPPING_METHOD = 'local';
 // Un retiro en local sigue pendiente de entrega mientras no esté entregado (o NULL).
 const PENDING_PICKUP_STATUSES = ['pendiente', 'en_preparacion', 'listo_para_retiro'];
 
+// Un producto borrado deja product_id NULL en sus ventas: se agrupa por nombre para que
+// varios productos borrados no se fundan en una sola fila (fragmento fijo, sin input).
+const PRODUCT_KEY_SQL = "COALESCE(product_id::text, 'nombre:' || product_name)";
+
 class Insights {
   /**
    * Productos ACTIVOS con stock por debajo del umbral, los más críticos primero.
@@ -54,8 +58,8 @@ class Insights {
           COALESCE(SUM(total_price), 0)::float8          AS revenue_with_shipping,
           COALESCE(SUM(quantity), 0)::int                AS units,
           COUNT(*)::int                                  AS line_items,
-          COUNT(DISTINCT buyer_email || '|' ||
-            to_char(date_trunc('minute', created_at), 'YYYYMMDDHH24MI'))::int AS orders
+          COUNT(DISTINCT COALESCE(order_number::text, 'legacy:' || buyer_email || '|' ||
+            to_char(date_trunc('minute', created_at), 'YYYYMMDDHH24MI')))::int AS orders
          FROM public.ventas
         WHERE payment_status = 'pagado'
           AND created_at >= ${TODAY_START_SQL}
@@ -128,26 +132,27 @@ class Insights {
            (date_trunc('month', now() AT TIME ZONE $1) - interval '1 month') AT TIME ZONE $1 AS prev_start
        ),
        this_month AS (
-         SELECT product_id, MAX(product_name) AS product_name,
+         SELECT ${PRODUCT_KEY_SQL} AS product_key, MAX(product_id) AS product_id,
+                MAX(product_name) AS product_name,
                 SUM(quantity)::int AS qty,
                 SUM(unit_price * quantity)::float8 AS revenue
            FROM public.ventas, bounds
           WHERE payment_status = 'pagado'
             AND created_at >= bounds.month_start
-          GROUP BY product_id
+          GROUP BY 1
        ),
        prev_month AS (
-         SELECT product_id, SUM(quantity)::int AS qty
+         SELECT ${PRODUCT_KEY_SQL} AS product_key, SUM(quantity)::int AS qty
            FROM public.ventas, bounds
           WHERE payment_status = 'pagado'
             AND created_at >= bounds.prev_start
             AND created_at <  bounds.month_start
-          GROUP BY product_id
+          GROUP BY 1
        )
        SELECT t.product_id, t.product_name, t.qty, t.revenue,
               COALESCE(p.qty, 0) AS prev_qty
          FROM this_month t
-         LEFT JOIN prev_month p ON p.product_id = t.product_id
+         LEFT JOIN prev_month p ON p.product_key = t.product_key
         ORDER BY t.qty DESC, t.revenue DESC
         LIMIT $2`,
       [APP_TIMEZONE, limit]
@@ -166,23 +171,24 @@ class Insights {
                 (date_trunc('month', now() AT TIME ZONE $1) - interval '1 month') AT TIME ZONE $1 AS prev_start
        ),
        this_month AS (
-         SELECT product_id, MAX(product_name) AS product_name, SUM(quantity)::int AS qty
+         SELECT ${PRODUCT_KEY_SQL} AS product_key, MAX(product_id) AS product_id,
+                MAX(product_name) AS product_name, SUM(quantity)::int AS qty
            FROM public.ventas, bounds
           WHERE payment_status = 'pagado' AND created_at >= bounds.month_start
-          GROUP BY product_id
+          GROUP BY 1
        ),
        prev_month AS (
-         SELECT product_id, SUM(quantity)::int AS qty
+         SELECT ${PRODUCT_KEY_SQL} AS product_key, SUM(quantity)::int AS qty
            FROM public.ventas, bounds
           WHERE payment_status = 'pagado'
             AND created_at >= bounds.prev_start AND created_at < bounds.month_start
-          GROUP BY product_id
+          GROUP BY 1
        )
        SELECT t.product_id, t.product_name, t.qty,
               COALESCE(p.qty, 0) AS prev_qty,
               (t.qty - COALESCE(p.qty, 0)) AS growth
          FROM this_month t
-         LEFT JOIN prev_month p ON p.product_id = t.product_id
+         LEFT JOIN prev_month p ON p.product_key = t.product_key
         WHERE (t.qty - COALESCE(p.qty, 0)) > 0
         ORDER BY growth DESC, t.qty DESC
         LIMIT $2`,

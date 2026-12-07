@@ -1,7 +1,7 @@
 const { test, describe, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { installFakeDatabase, startApp } = require('./helpers/harness');
+const { installFakeDatabase, startApp, abs } = require('./helpers/harness');
 
 const CATALOG_PATH = '/api/products/catalog';
 const DEFAULT_LIMIT = 24;
@@ -20,7 +20,7 @@ const trackConcurrency = async (result) => {
 const pool = installFakeDatabase((sql) => {
   if (sql.includes('SELECT DISTINCT ON (kind')) return trackConcurrency({ rows: state.facetRows });
   if (sql.includes('COUNT(*) OVER()')) return { rows: [{ id: '1', name: 'P', total_count: 1 }] };
-  if (sql.includes('SELECT * FROM public.productos WHERE id = $1')) return { rows: [{ id: '1', name: 'P' }] };
+  if (sql.includes('FROM public.productos WHERE id = $1')) return { rows: [{ id: '1', name: 'P' }] };
   if (sql.includes('FROM scoped')) {
     if (state.failPage) throw Object.assign(new Error('db down'), { code: '57P01' });
     return trackConcurrency({ rows: state.pageRows });
@@ -368,5 +368,18 @@ describe('H-01 / S-14: conexiones, cachés del servidor y límites del catálogo
     assert.equal(blocked.headers.get('x-ratelimit-limit'), '120');
     assert.ok(blocked.headers.get('retry-after'));
     assert.equal((await blocked.json()).code, 'RATE_LIMITED');
+  });
+});
+
+describe('N-016 (auditoría 2026-12-05): el público no recibe columnas internas', () => {
+  test('el detalle público lista columnas explícitas (sin public_id) y el admin sigue con todas', async () => {
+    const Product = require(abs('models/Product.js'));
+    await Product.findById('1', false);
+    const publicQuery = pool.queries.filter((q) => q.sql.includes('FROM public.productos WHERE id = $1')).at(-1);
+    assert.doesNotMatch(publicQuery.sql, /SELECT \*/);
+    assert.doesNotMatch(publicQuery.sql, /public_id/);
+    await Product.findById('1', true);
+    const adminQuery = pool.queries.filter((q) => q.sql.includes('FROM public.productos WHERE id = $1')).at(-1);
+    assert.match(adminQuery.sql, /SELECT \*/);
   });
 });
