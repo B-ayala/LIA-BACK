@@ -113,7 +113,6 @@ test('carriles: cada ruta cae en el bulkhead que corresponde', () => {
     ['POST', '/cloudinary/sign', 'admin'],
     ['GET', '/products', 'read'],
     ['POST', '/products', 'read'],
-    ['GET', '/shipping/quote', 'read'],
   ];
   for (const [method, path, lane] of cases) assert.equal(laneFor(method, path), lane, `${method} ${path}`);
 });

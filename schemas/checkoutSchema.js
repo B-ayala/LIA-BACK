@@ -21,7 +21,18 @@ const MAX_VARIANT_KEYS = 20;
 const MAX_VARIANT_KEY_LENGTH = 60;
 const MAX_VARIANT_VALUE_LENGTH = 100;
 
+const MAX_DELIVERY_PHONE_LENGTH = 20;
+const MIN_DELIVERY_PHONE_DIGITS = 8;
+const MAX_DELIVERY_LOCALITY_LENGTH = 80;
+const MAX_DELIVERY_ADDRESS_LENGTH = 120;
+const MAX_DELIVERY_NOTES_LENGTH = 300;
+// Mismo formato que el teléfono del registro (script 2026-10-25_signup_input_validation.sql).
+const DELIVERY_PHONE_PATTERN = /^\+?[0-9 ()-]+$/;
+const COORDINATED_SHIPPING = 'coordinar';
+
 const GENERIC_MESSAGE = 'Los datos de la compra no son válidos.';
+const DELIVERY_PHONE_MESSAGE = 'Ingresá un WhatsApp válido, con código de área (ej: 11 2345 6789).';
+const DELIVERY_REQUIRED_MESSAGE = 'Para coordinar el envío necesitamos tu WhatsApp y tu localidad.';
 
 const UNITS_MESSAGE = 'Las opciones elegidas no son válidas (unitsConfig).';
 
@@ -65,6 +76,25 @@ const itemSchema = z.strictObject({
   }
 });
 
+const countDigits = (value) => value.replace(/\D/g, '').length;
+
+/** Texto opcional: vacío o solo espacios se guarda como `null`. */
+const optionalText = (max, message) => z.string({ error: message }).trim().max(max, message)
+  .transform((value) => value || null).nullish();
+
+/** Datos para coordinar el envío con el vendedor (`shippingMethod: 'coordinar'`). */
+const deliverySchema = z.strictObject({
+  phone: text(DELIVERY_PHONE_MESSAGE).trim()
+    .max(MAX_DELIVERY_PHONE_LENGTH, DELIVERY_PHONE_MESSAGE)
+    .regex(DELIVERY_PHONE_PATTERN, DELIVERY_PHONE_MESSAGE)
+    .refine((value) => countDigits(value) >= MIN_DELIVERY_PHONE_DIGITS, DELIVERY_PHONE_MESSAGE),
+  locality: text('Ingresá tu localidad o barrio.').trim()
+    .min(2, 'Ingresá tu localidad o barrio.')
+    .max(MAX_DELIVERY_LOCALITY_LENGTH, `La localidad no puede superar ${MAX_DELIVERY_LOCALITY_LENGTH} caracteres.`),
+  address: optionalText(MAX_DELIVERY_ADDRESS_LENGTH, `La dirección no puede superar ${MAX_DELIVERY_ADDRESS_LENGTH} caracteres.`),
+  notes: optionalText(MAX_DELIVERY_NOTES_LENGTH, `Las aclaraciones no pueden superar ${MAX_DELIVERY_NOTES_LENGTH} caracteres.`),
+}, { error: DELIVERY_REQUIRED_MESSAGE });
+
 const checkoutBodySchema = z.strictObject({
   buyerName: text('El nombre del comprador es requerido.').trim()
     .min(1, 'El nombre del comprador es requerido.')
@@ -80,7 +110,16 @@ const checkoutBodySchema = z.strictObject({
   // El costo lo fija el servidor; se acepta por compatibilidad con el frontend y se ignora.
   shippingCost: z.number({ error: 'El costo de envío informado no es válido.' }).finite().nullish(),
   totalPrice: finiteNumber('El total final es inválido (totalPrice).').positive('El total final es inválido (totalPrice).'),
-}, { error: GENERIC_MESSAGE });
+  delivery: deliverySchema.nullish(),
+}, { error: GENERIC_MESSAGE }).superRefine((body, ctx) => {
+  if (body.shippingMethod === COORDINATED_SHIPPING && !body.delivery) {
+    ctx.addIssue({ code: 'custom', path: ['delivery'], message: DELIVERY_REQUIRED_MESSAGE });
+  }
+}).transform((body) => ({
+  ...body,
+  // Solo el envío a coordinar guarda datos de entrega: con otro método se descartan.
+  delivery: body.shippingMethod === COORDINATED_SHIPPING ? body.delivery : null,
+}));
 
 /** Mensaje humano de un issue de zod (las claves desconocidas no se enumeran al cliente). */
 const issueMessage = (issue) => (issue.code === 'unrecognized_keys' ? GENERIC_MESSAGE : issue.message);

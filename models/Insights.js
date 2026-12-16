@@ -19,12 +19,15 @@ const TODAY_START_SQL = "(date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE 
 // Canal de origen del pedido. Hoy "transferencia" implica que el cliente pasó por
 // WhatsApp (el checkout abre wa.me con el pedido), así que es nuestro proxy de canal.
 const WHATSAPP_PAYMENT_METHOD = 'transfer';
-// Valor real de shipping_method para retiro en local (ver checkout y utils/labels
-// del front). Los envíos a domicilio (correo) quedan fuera de esta release.
+// Valores reales de shipping_method (ver utils/checkoutRules.js y utils/labels del front):
+// 'local' = retiro en local; 'coordinar' = el envío se arregla con el comprador por WhatsApp.
 const PICKUP_SHIPPING_METHOD = 'local';
+const COORDINATED_SHIPPING_METHOD = 'coordinar';
 // dispatch_status: 'pendiente' | 'en_preparacion' | 'despachado' | 'listo_para_retiro' | 'entregado'.
 // Un retiro en local sigue pendiente de entrega mientras no esté entregado (o NULL).
 const PENDING_PICKUP_STATUSES = ['pendiente', 'en_preparacion', 'listo_para_retiro'];
+// Un envío a coordinar deja de estar pendiente cuando se despacha (o se entrega).
+const PENDING_COORDINATED_STATUSES = ['pendiente', 'en_preparacion'];
 
 // Un producto borrado deja product_id NULL en sus ventas: se agrupa por nombre para que
 // varios productos borrados no se fundan en una sola fila (fragmento fijo, sin input).
@@ -210,6 +213,27 @@ class Insights {
         ORDER BY created_at ASC
         LIMIT $3`,
       [PICKUP_SHIPPING_METHOD, PENDING_PICKUP_STATUSES, limit]
+    );
+    return rows;
+  }
+
+  /**
+   * Ventas pagadas con envío a coordinar que todavía no se despacharon, con los datos que
+   * dejó el comprador (WhatsApp, localidad, dirección) para arreglar la entrega.
+   */
+  static async deliveriesToCoordinate(limit) {
+    const { rows } = await pool.query(
+      `SELECT id, buyer_name, buyer_email, product_name, quantity::int AS quantity,
+              total_price::float8 AS total_price, dispatch_status,
+              delivery_phone, delivery_locality, delivery_address, created_at,
+              EXTRACT(EPOCH FROM (now() - created_at))::int AS age_seconds
+         FROM public.ventas
+        WHERE payment_status = 'pagado'
+          AND shipping_method = $1
+          AND (dispatch_status IS NULL OR dispatch_status = ANY($2))
+        ORDER BY created_at ASC
+        LIMIT $3`,
+      [COORDINATED_SHIPPING_METHOD, PENDING_COORDINATED_STATUSES, limit]
     );
     return rows;
   }

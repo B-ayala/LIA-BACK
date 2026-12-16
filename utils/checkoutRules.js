@@ -4,7 +4,6 @@
  * Sin I/O: la transacción que las usa vive en services/checkoutReservation.js.
  */
 
-const { CORREO_COST } = require('../controllers/shippingController');
 const { REASON, validateSizeStock } = require('./variantStock');
 const { UNITS_PROBLEM, validateUnitsConfig } = require('./unitsConfig');
 
@@ -23,8 +22,10 @@ const CENTS_FACTOR = 100;
 const roundToCents = (value) => Math.round((value + Number.EPSILON) * CENTS_FACTOR) / CENTS_FACTOR;
 
 // Costo de envío por método: constante del negocio impuesta desde acá (el cliente no
-// puede elegir cuánto paga de envío). Es la whitelist de métodos aceptados.
-const SHIPPING_COSTS = { local: 0, correo: CORREO_COST };
+// puede elegir cuánto paga de envío). Es la whitelist de métodos aceptados: Correo Argentino
+// se dio de baja y ya no se acepta (las ventas viejas con 'correo' quedan como historial).
+// `coordinar`: el envío se arregla con el vendedor por WhatsApp y se paga aparte, fuera de la web.
+const SHIPPING_COSTS = { local: 0, coordinar: 0 };
 
 const CHECKOUT_ERROR = Object.freeze({
   outOfStock: 'OUT_OF_STOCK',

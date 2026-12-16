@@ -326,6 +326,42 @@ const getPickupsToConfirm = async (_req, res) => {
   }
 };
 
+const getDeliveriesToCoordinate = async (_req, res) => {
+  try {
+    const { data: rows, generatedAt } = await cachedQuery('deliveries-to-coordinate', () =>
+      Insights.deliveriesToCoordinate(TABLE_ROW_LIMIT)
+    );
+
+    return ok(res, {
+      id: 'deliveries-to-coordinate',
+      title: 'Envíos a coordinar con el comprador',
+      severity: rows.length > 0 ? 'warning' : 'ok',
+      metrics: [
+        { label: 'Por despachar', value: rows.length, format: 'number', tone: rows.length > 0 ? 'warning' : 'ok' },
+        { label: 'Monto', value: sum(rows, 'total_price'), format: 'currency' },
+        { label: 'Más antiguo', value: maxOf(rows, 'age_seconds'), format: 'age' },
+      ],
+      table: {
+        columns: [
+          { key: 'product_name', label: 'Producto', format: 'text' },
+          { key: 'buyer_name', label: 'Cliente', format: 'text' },
+          { key: 'delivery_locality', label: 'Localidad', format: 'text' },
+          { key: 'delivery_address', label: 'Dirección', format: 'text' },
+          { key: 'delivery_phone', label: 'WhatsApp', format: 'text' },
+          { key: 'total_price', label: 'Total', format: 'currency', align: 'right' },
+          { key: 'age_seconds', label: 'Hace', format: 'age', align: 'right' },
+        ],
+        rows,
+        rowAction: { kind: 'contact-whatsapp', label: 'Escribir por WhatsApp', phoneKey: 'delivery_phone' },
+      },
+      actions: [{ type: 'navigate', label: 'Ir a Despachos', to: '/admin/dispatches' }],
+      emptyText: 'No hay envíos pagados esperando coordinarse. 👌',
+    }, generatedAt);
+  } catch (error) {
+    return fail(res, 'deliveries-to-coordinate')(error);
+  }
+};
+
 module.exports = {
   getLowStock,
   getSalesToday,
@@ -334,4 +370,5 @@ module.exports = {
   getTopProducts,
   getSalesGrowth,
   getPickupsToConfirm,
+  getDeliveriesToCoordinate,
 };

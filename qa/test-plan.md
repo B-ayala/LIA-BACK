@@ -362,7 +362,10 @@ Pasos:
   1. Repetir TC-160 hasta el nudge.
   2. Elegir "Todavía no lo envié".
 Esperado: venta sigue 'pendiente', origin='wa_sin_confirmar'; stock retenido (sin cambios).
-Resultado: no probado
+  Respuesta `{ applied: 1, expiresInSeconds ≈ 18000 − segundos desde la creación }`; el modal
+  pasa a "Tu reserva sigue activa" con "Tenés 4 horas y 59 minutos (hasta las HH:MM)…".
+  "Entendido" cierra (carrito vacío, /products) sin liberar la reserva.
+Resultado: no probado (comportamiento cambiado 2026-12-08)
 
 ID: TC-162
 Caso: Nudge — "No, cancelar mi pedido" (libera stock)
@@ -370,8 +373,9 @@ Tipo: happy
 Pre-condición: igual a TC-160; anotar stock previo
 Pasos:
   1. Repetir TC-160 hasta el nudge.
-  2. Elegir "No, cancelar mi pedido".
-Esperado: venta queda payment_status='cancelado', origin='wa_abandonado'; stock restaurado
+  2. Elegir "No, cancelar mi pedido" → aparece "¿Estás seguro de que querés salir?".
+  3. Elegir "Sí, liberar mi reserva".
+Esperado (desde 2026-12-08 el paso 2 ya no libera nada por sí solo): venta queda payment_status='cancelado', origin='wa_abandonado'; stock restaurado
   (+ cantidad); carrito vacío.
 Resultado: OK (2026-07-01, via API con token admin; stock zapatos 10→9 al crear orden
   (POST /api/orders/transfer), luego 9→10 al llamar POST /api/orders/nudge con
@@ -384,9 +388,11 @@ Tipo: edge
 Pre-condición: igual a TC-160
 Pasos:
   1. Repetir TC-160 hasta el nudge.
-  2. Cerrar el modal sin elegir opción.
-Esperado: venta sin cambios (origin=null, sigue 'pendiente'); carrito vacío; navega a /products.
-  El backend expira la orden a las 5 h si nadie la resuelve.
+  2. Cerrar el modal sin elegir opción (X, Escape o clic afuera).
+Esperado (cambiado 2026-12-08): no se cierra; aparece "¿Estás seguro de que querés salir?" y no se
+  llama al backend. "No, mantener mi reserva" (o X/Escape de nuevo) vuelve a la pregunta. Venta sin
+  cambios (origin=null, sigue 'pendiente'). Cerrar la pestaña en ese punto tampoco libera nada:
+  el backend expira la orden a las 5 h si nadie la resuelve.
 Resultado: BLOQUEADO — requiere usuario no-admin con acceso al /checkout (UI). El admin
   es redirigido a /admin por AdminRedirect y no puede acceder al checkout. Lógica backend
   correcta: la orden queda pendiente hasta que el sweep la expire (5 h). Pendiente test UI
@@ -2089,3 +2095,121 @@ ID: TC-510 — Caso: N-014, las constantes del front y del back coinciden (15 mi
 ID: TC-511 — Caso: N-002, script SQL `2026-12-05_contact_messages_backend_only.sql` aplicado. Tipo: security. Esperado: con la anon key no se puede leer ni insertar en `contact_messages`; el formulario de contacto (por la API) sigue funcionando. Resultado: no probado (sin aplicar).
 ID: TC-512 — Caso: N-007, script SQL `2026-12-05_productos_stock_not_null.sql`. Tipo: integration. Esperado: los `stock` null pasan a 0; un insert sin stock queda en 0; un update a null falla. Resultado: no probado (sin aplicar).
 ID: TC-513 — Caso: N-018, función `reorder_product_card_options`. Tipo: integration / concurrencia. Esperado: reordena todo en una transacción; un id inexistente no deja el orden mezclado; con RLS, un usuario no admin no puede reordenar. Resultado: no probado (sin aplicar).
+ID: TC-514 — Caso: `GET /api/withdrawals/mine` sin token, con token de usuario común y con `?email=` de otra persona. Tipo: security. Esperado: sin token 401 sin tocar la base; con token filtra SOLO por el email del token (ignora el query); no selecciona admin_note, needs_review, description, name ni email. Resultado: ok (test/withdrawals.test.js).
+
+---
+
+## Modal de transferencia: confirmación al salir y plazo real (2026-12-08)
+
+ID: TC-515
+Caso: X del nudge pide confirmación y, si se acepta, libera la reserva
+Tipo: happy
+Pre-condición: usuario no-admin, transferencia recién creada; anotar stock
+Pasos:
+  1. Volver de WhatsApp → nudge "¿Pudiste completar tu compra?".
+  2. Tocar la X → "¿Estás seguro de que querés salir? Si continuás, liberaremos tu reserva…".
+  3. "Sí, liberar mi reserva".
+Esperado: POST /orders/nudge `abandonado` (uno solo); venta 'cancelado', origin='wa_abandonado', stock +cantidad; carrito vacío, /products.
+Resultado: OK UI (2026-12-08, Playwright con back simulado: /orders/transfer y /orders/nudge simulados, sin escrituras reales) — parte de UI; stock en base no verificado
+
+ID: TC-516
+Caso: "No, mantener mi reserva" no toca nada
+Tipo: edge
+Pasos: 1. Abrir confirmación desde X o desde "No, cancelar mi pedido". 2. "No, mantener mi reserva".
+Esperado: vuelve a la pregunta inicial; ningún request a /orders/nudge; venta 'pendiente'.
+Resultado: OK UI (2026-12-08, Playwright con back simulado: /orders/transfer y /orders/nudge simulados, sin escrituras reales)
+
+ID: TC-517
+Caso: Escape / clic en el fondo se comportan igual que la X
+Tipo: a11y
+Pasos: 1. En la pregunta, Escape → confirmación. 2. Escape otra vez → vuelve a la pregunta. 3. Clic en el fondo → confirmación.
+Esperado: nunca se libera la reserva sin tocar "Sí, liberar mi reserva"; en la confirmación el foco inicial está en "No, mantener mi reserva".
+Resultado: OK UI (2026-12-08, Playwright con back simulado: /orders/transfer y /orders/nudge simulados, sin escrituras reales)
+
+ID: TC-518
+Caso: "Todavía no lo envié" con la reserva ya vencida o procesada
+Tipo: edge
+Pre-condición: venta de transferencia en 'expirado' o 'pagado' (o >5 h desde created_at antes del sweep)
+Pasos: 1. POST /orders/nudge `sin_confirmar` sobre esa venta (o elegir la opción en el modal).
+Esperado: `{ applied: 0, expiresInSeconds: null }` (o `0` si sigue pendiente pero venció); el modal muestra "Tu reserva ya no está activa".
+Resultado: OK UI (2026-12-08, Playwright con back simulado: /orders/transfer y /orders/nudge simulados, sin escrituras reales) — vista con `applied: 0`
+
+ID: TC-519
+Caso: el plazo mostrado sale del vencimiento real, no de un contador del front
+Tipo: happy
+Pasos: 1. Crear la transferencia. 2. Esperar ~10 min. 3. Volver y elegir "Todavía no lo envié".
+Esperado: muestra ~4 h 50 min (no 5 h), y la hora límite = created_at + 5 h. A esa hora (+≤60 s del sweep) la venta pasa a 'expirado' y vuelve el stock.
+Resultado: no probado (unit: test/transfer-deadline.test.js OK 2026-12-08)
+
+ID: TC-520
+Caso: error de red al responder el nudge
+Tipo: failure
+Pasos: 1. Cortar la red (DevTools offline). 2. Elegir "Todavía no lo envié" y luego "Sí, liberar mi reserva".
+Esperado: botones deshabilitados mientras espera; mensaje "No pudimos registrar tu respuesta. Tu reserva sigue activa…" / "No pudimos liberar tu reserva. Reintentá…"; el modal sigue abierto y se puede reintentar.
+Resultado: OK UI (2026-12-08, Playwright con back simulado: /orders/transfer y /orders/nudge simulados, sin escrituras reales) — probado en "Sí, liberar" con red cortada
+
+ID: TC-521
+Caso: doble clic en "Sí, liberar mi reserva"
+Tipo: concurrencia
+Esperado: un solo POST /orders/nudge (bloqueo síncrono en el hook); stock restaurado una vez.
+Resultado: OK UI (2026-12-08, Playwright con back simulado: /orders/transfer y /orders/nudge simulados, sin escrituras reales) — doble clic en "Todavía no" y en "Sí, liberar" → 1 request cada uno
+
+ID: TC-522
+Caso: "Todavía no lo envié" sobre orden ajena no revela el plazo
+Tipo: security
+Esperado: `{ applied: 0, expiresInSeconds: null }`.
+Resultado: OK (2026-12-08, test/access-control.test.js)
+
+
+## Casos — Envío "Coordinar con el vendedor" (2026-12-08)
+
+ID: TC-523
+Caso: transferencia/MP con `shippingMethod: 'coordinar'` y `delivery` válido
+Tipo: happy
+Esperado: 201, costo de envío 0, cada línea guarda `delivery_phone/locality/address/notes` (dirección o aclaraciones vacías → NULL).
+Resultado: OK (2026-12-08, test/checkout-validation.test.js, base simulada). Sin probar contra la base real con el script aplicado.
+
+ID: TC-524
+Caso: `coordinar` sin `delivery`, WhatsApp con letras / <8 dígitos / >20 caracteres, localidad vacía o >80, dirección >120, aclaraciones >300, clave desconocida, tipos incorrectos
+Tipo: edge/security
+Esperado: 400 `VALIDATION_ERROR` sin abrir transacción ni tomar locks.
+Resultado: OK (2026-12-08, test/checkout-validation.test.js)
+
+ID: TC-525
+Caso: `local` con `delivery` en el body
+Tipo: edge
+Esperado: 201; el INSERT no lleva columnas `delivery_*` (se descartan).
+Resultado: OK (2026-12-08, test/checkout-validation.test.js)
+
+ID: TC-526
+Caso: script `2026-12-08_ventas_delivery_contact.sql` en Supabase
+Tipo: happy/failure
+Pasos: aplicar el script dos veces; intentar `INSERT` de una venta `coordinar` sin teléfono dentro de una transacción con ROLLBACK.
+Esperado: idempotente; el INSERT sin teléfono falla con `ventas_coordinar_requires_contact`; las ventas viejas no cambian.
+Resultado: no probado (script sin aplicar).
+
+## Casos — Correo Argentino fuera de la API y asistente "Envíos a coordinar" (2026-12-08)
+
+ID: TC-527
+Caso: `shippingMethod: 'correo'` mandado directo a `POST /orders/transfer` o `/orders/mp-preference`
+Tipo: security/edge
+Esperado: 400 `INVALID_SHIPPING` antes de abrir la transacción; no se crea venta ni se reserva stock.
+Resultado: OK (2026-12-08, test/checkout-validation.test.js y qa/unit/checkoutRules.test.js; además con `server.js` completo levantado sobre base simulada: transfer y mp-preference → 400 `INVALID_SHIPPING`, sin INSERT en ventas)
+
+ID: TC-528
+Caso: `GET /api/shipping?postalCode=1406`
+Tipo: edge
+Esperado: 404 (el endpoint de cotización de Correo ya no existe).
+Resultado: OK (2026-12-08, `server.js` completo levantado sobre base simulada → 404)
+
+ID: TC-529
+Caso: asistente "Envíos a coordinar" con ventas `coordinar` pagadas sin despachar
+Tipo: happy
+Esperado: 200; lista solo `coordinar` + `pagado` + `dispatch_status` NULL/pendiente/en_preparacion, con WhatsApp, localidad y dirección; los retiros en local no aparecen; `rowAction.kind = 'contact-whatsapp'`.
+Resultado: OK (2026-12-08, test/insights-coordinated.test.js y `server.js` completo con base simulada → 200). Sin probar contra la base real.
+
+ID: TC-530
+Caso: asistente "Envíos a coordinar" sin sesión / con usuario común
+Tipo: security
+Esperado: 401 / 403.
+Resultado: OK (2026-12-08, test/insights-coordinated.test.js y `server.js` completo con base simulada)

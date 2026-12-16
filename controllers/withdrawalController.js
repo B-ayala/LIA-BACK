@@ -7,6 +7,8 @@ const { WITHDRAWAL_STATUSES } = require('../schemas/withdrawalSchema');
 
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
+// Tope para la vista del cliente: nadie tiene decenas de arrepentimientos legítimos.
+const MAX_OWN_WITHDRAWALS = 20;
 
 const serverError = (res, action, error) => {
   logger.error(`withdrawals_${action}_failed`, { code: error.code, message: error.message });
@@ -59,6 +61,20 @@ const listWithdrawals = async (req, res) => {
 };
 
 /**
+ * @desc    Solicitudes del usuario logueado (por el email verificado del token, nunca uno del query).
+ * @route   GET /api/withdrawals/mine
+ */
+const listOwnWithdrawals = async (req, res) => {
+  try {
+    const email = typeof req.user.email === 'string' ? req.user.email.trim() : '';
+    const rows = email ? await Withdrawal.findByEmail(email, MAX_OWN_WITHDRAWALS) : [];
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    return serverError(res, 'list_own', error);
+  }
+};
+
+/**
  * @desc    Cambia el estado y/o la nota interna de una solicitud (admin).
  * @route   PATCH /api/withdrawals/:id
  */
@@ -73,4 +89,4 @@ const updateWithdrawal = async (req, res) => {
   }
 };
 
-module.exports = { createWithdrawal, listWithdrawals, updateWithdrawal };
+module.exports = { createWithdrawal, listWithdrawals, listOwnWithdrawals, updateWithdrawal };

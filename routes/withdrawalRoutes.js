@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
-const { createWithdrawal, listWithdrawals, updateWithdrawal } = require('../controllers/withdrawalController');
+const { createWithdrawal, listWithdrawals, listOwnWithdrawals, updateWithdrawal } = require('../controllers/withdrawalController');
 const { authMiddleware, adminMiddleware } = require('../middleware/authMiddleware');
 const { createRateLimit } = require('../middleware/rateLimit');
 const { noStore } = require('../middleware/httpCache');
@@ -21,6 +21,8 @@ const createEmailLimit = createRateLimit({
 });
 
 const adminLimit = createRateLimit({ name: 'withdrawals-admin', windowMs: 60 * 1000, max: 120 });
+// "Mis compras" refresca cada 20 s: holgado para varias pestañas abiertas.
+const ownLimit = createRateLimit({ name: 'withdrawals-own', windowMs: 60 * 1000, max: 30 });
 
 // Contienen datos personales: ninguna respuesta es cacheable.
 router.use(noStore);
@@ -31,6 +33,7 @@ router.post(
   '/', createIpLimit, validateBody(createWithdrawalSchema), requireCaptcha, createEmailLimit, createWithdrawal
 );
 
+router.get('/mine', ownLimit, authMiddleware, listOwnWithdrawals);
 router.get('/', adminLimit, authMiddleware, adminMiddleware, listWithdrawals);
 router.patch(
   '/:id', adminLimit, authMiddleware, adminMiddleware, validateBody(updateWithdrawalSchema), updateWithdrawal

@@ -6,6 +6,7 @@ const { isUuid } = require('../utils/uuid');
 const { isOrderOwnerOrAdmin } = require('../utils/orderAccess');
 const { withTransaction } = require('../utils/transaction');
 const { cancelMpOrder, cancelMpPurchases } = require('../services/mpCancellation');
+const { secondsUntilTransferExpiry } = require('../utils/transferDeadline');
 
 const MAX_ORDER_IDS = 50;
 
@@ -106,13 +107,18 @@ const applyNudge = (ids, user, origin) => withTransaction('record_nudge', async 
   const rows = await Order.findByIdsForUpdate(client, ids);
   const actionable = rows.filter((order) => canActOnNudgeOrder(order, user));
   for (const order of actionable) await Order.setOrigin(client, order.id, origin);
-  if (origin === NUDGE_ORIGIN.abandonado) await Order.cancelLockedPending(client, actionable);
-  return actionable.length;
+  if (origin === NUDGE_ORIGIN.abandonado) {
+    await Order.cancelLockedPending(client, actionable);
+    return { applied: actionable.length, expiresInSeconds: null };
+  }
+  // El front muestra este plazo ("Tenés X para transferir"): sale del mismo vencimiento que usa el sweep.
+  return { applied: actionable.length, expiresInSeconds: secondsUntilTransferExpiry(actionable) };
 }, { actor: user.id });
 
 /**
  * @desc    Registra la respuesta del nudge post-WhatsApp del checkout transferencia.
- *          'abandonado' cancela las órdenes y devuelve stock; el resto solo marca `origin`.
+ *          'abandonado' cancela las órdenes y devuelve stock; el resto solo marca `origin` y
+ *          devuelve `expiresInSeconds` (plazo real de la reserva; null si no queda nada pendiente).
  * @route   POST /api/orders/nudge
  */
 const recordNudge = async (req, res) => {
@@ -123,9 +129,9 @@ const recordNudge = async (req, res) => {
   if (!ids) return sendError(res, 400, 'INVALID_ORDER_IDS', INVALID_ORDER_IDS_MESSAGE);
 
   try {
-    const applied = await applyNudge(ids, req.user, origin);
+    const { applied, expiresInSeconds } = await applyNudge(ids, req.user, origin);
     if (origin === NUDGE_ORIGIN.abandonado && applied > 0) flushAvailabilityChange();
-    return res.status(200).json({ success: true, applied });
+    return res.status(200).json({ success: true, applied, expiresInSeconds });
   } catch (error) {
     logger.error('nudge_failed', { code: error.code, message: error.message });
     return sendError(res, 500, 'INTERNAL_ERROR', 'No se pudo registrar la respuesta');

@@ -76,6 +76,24 @@ class Withdrawal {
   }
 
   /**
+   * Solicitudes del cliente para "Mis compras": solo lo que necesita para seguir su trámite. Sin nota interna,
+   * sin marca de revisión y sin el texto libre (lo escribe cualquiera que conozca el email: no se le muestra
+   * al titular de la cuenta para que el formulario público no sirva para inyectarle mensajes).
+   */
+  static async findByEmail(email, limit) {
+    const result = await pool.query(
+      `SELECT w.id, w.code, w.status, w.order_number::int AS order_number, w.created_at, w.resolved_at,
+              ${LINKED_PURCHASES}
+         FROM public.withdrawal_requests w
+        WHERE lower(w.email) = $1
+        ORDER BY w.created_at DESC, w.id DESC
+        LIMIT $2`,
+      [email.toLowerCase(), limit]
+    );
+    return result.rows;
+  }
+
+  /**
    * Cambia estado y/o nota. `resolved_at` se fija al resolver o rechazar y se limpia
    * si la solicitud se reabre; sin cambio de estado no se toca.
    * @returns {Promise<object|null>} la solicitud actualizada, o null si no existe.

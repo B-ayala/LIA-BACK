@@ -28,8 +28,10 @@ desde un único punto, sin navegar entre pantallas.
 - Si el admin marca/desmarca **favorito**, se reordena la grilla y se persiste en `localStorage`.
 - Si toca una **acción sugerida** (ej. "Generar reposición"), navega a la pantalla
   correspondiente (`/admin/products`, `/admin/sales`) y se cierra el panel.
-- En `pending-pickups`, cada fila ofrece **contactar al cliente** por email (`mailto:`),
-  porque hoy `ventas` no guarda el teléfono del comprador.
+- En `pending-pickups` y `pickups-to-confirm`, cada fila ofrece **contactar al cliente** por
+  email (`mailto:`): en retiros en local la venta no guarda teléfono.
+- En `deliveries-to-coordinate` ("Envíos a coordinar"), cada fila ofrece **escribir por
+  WhatsApp** al número que el comprador dejó en el checkout (`wa.me/549…`, otra pestaña).
 
 ## Errores esperados
 - **401** (token ausente/vencido) → `apiFetch` intenta refresh una vez; si falla,
@@ -51,6 +53,17 @@ inserta la venta `pendiente` y luego abre WhatsApp; no se espera ningún umbral 
 Se mantiene visible hasta que el admin lo confirma/cancela **o** el sweep del backend lo
 expira a las **5 h** (y devuelve el stock). Si el cliente solo toca el botón flotante de
 WhatsApp sin pasar por el checkout, no se crea ninguna venta y no aparece.
+
+## Regla de negocio — "Envíos a coordinar" (deliveries-to-coordinate)
+Separa las ventas con entrega a coordinar de los retiros en local (que siguen en
+`pickups-to-confirm`). Una venta entra cuando cumple **todo**:
+- `payment_status = 'pagado'`,
+- `shipping_method = 'coordinar'`,
+- `dispatch_status` NULL, `pendiente` o `en_preparacion` (sale al marcarla "Despachado" o
+  "Entregado" en Despachos).
+
+Muestra producto, cliente, localidad, dirección, WhatsApp, total y antigüedad
+(`ventas.delivery_*`, script `2026-12-08_ventas_delivery_contact.sql`).
 
 > Mejora futura: columna explícita `origin` (`'whatsapp' | 'web' | 'mp'`) en `ventas`
 > para no depender del método de pago como proxy de canal.

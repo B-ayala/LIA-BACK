@@ -76,9 +76,55 @@ describe('S-03: método de envío (whitelist estricta)', () => {
     });
   }
 
-  test('POSITIVO: local y correo siguen aceptados', async () => {
+  test('POSITIVO: retiro en local sigue aceptado', async () => {
     assert.equal((await post(validBody({ shippingMethod: 'local' }))).statusCode, 201);
-    assert.equal((await post(validBody({ shippingMethod: 'correo', totalPrice: 5400 }))).statusCode, 201);
+  });
+
+  test('NEGATIVO: Correo Argentino (dado de baja) responde 400 INVALID_SHIPPING aunque se mande directo a la API', async () => {
+    assertRejectedAtTheEdge(await post(validBody({ shippingMethod: 'correo', totalPrice: 5400 })), 'INVALID_SHIPPING');
+  });
+});
+
+const ventaInsert = () => pool.queries.find((q) => q.sql.startsWith('INSERT INTO public.ventas'));
+const validDelivery = (overrides = {}) => ({ phone: '11 2345-6789', locality: 'Ramos Mejía', ...overrides });
+
+describe('Envío a coordinar con el vendedor', () => {
+  test('POSITIVO: coordinar con WhatsApp y localidad se acepta con costo 0 y guarda los datos', async () => {
+    const res = await post(validBody({
+      shippingMethod: 'coordinar', delivery: validDelivery({ address: '  ', notes: 'Timbre 2B' }),
+    }));
+    assert.equal(res.statusCode, 201);
+    const insert = ventaInsert();
+    assert.match(insert.sql, /delivery_phone, delivery_locality, delivery_notes/);
+    assert.doesNotMatch(insert.sql, /delivery_address/, 'la dirección vacía no se guarda');
+    assert.deepEqual(insert.params.slice(-3), ['11 2345-6789', 'Ramos Mejía', 'Timbre 2B']);
+  });
+
+  test('NEGATIVO: coordinar sin datos de entrega se rechaza en el borde', async () => {
+    assertRejectedAtTheEdge(await post(validBody({ shippingMethod: 'coordinar' })));
+  });
+
+  const invalidDeliveries = {
+    'WhatsApp con letras': { phone: '11-ABCD-6789' },
+    'WhatsApp corto': { phone: '1234567' },
+    'WhatsApp de más de 20 caracteres': { phone: '+54 9 11 2345 6789 0000' },
+    'localidad vacía': { locality: '  ' },
+    'localidad de 81 caracteres': { locality: 'a'.repeat(81) },
+    'dirección de 121 caracteres': { address: 'a'.repeat(121) },
+    'aclaraciones de 301 caracteres': { notes: 'a'.repeat(301) },
+    'clave desconocida': { lat: -34.6 },
+    'phone objeto': { phone: { $ne: null } },
+  };
+  for (const [label, overrides] of Object.entries(invalidDeliveries)) {
+    test(`NEGATIVO: ${label} responde 400 sin lock`, async () => {
+      assertRejectedAtTheEdge(await post(validBody({ shippingMethod: 'coordinar', delivery: validDelivery(overrides) })));
+    });
+  }
+
+  test('con retiro en local, los datos de entrega se descartan (no se guardan)', async () => {
+    const res = await post(validBody({ shippingMethod: 'local', delivery: validDelivery() }));
+    assert.equal(res.statusCode, 201);
+    assert.doesNotMatch(ventaInsert().sql, /delivery_/);
   });
 });
 

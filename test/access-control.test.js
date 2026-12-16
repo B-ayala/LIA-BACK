@@ -141,6 +141,16 @@ describe('IDOR / BOLA sobre pedidos (prueba 1)', () => {
     assert.equal(pool.queries.some((q) => q.sql.startsWith('UPDATE')), false);
   });
 
+  test('NEGATIVO: "todavía no lo envié" sobre una orden ajena no revela su plazo', async () => {
+    const { status, body } = await call('POST', '/api/orders/nudge', {
+      token: 'user-token',
+      body: { orderIds: [FOREIGN_ORDER], response: 'sin_confirmar' },
+    });
+    assert.equal(status, 200);
+    assert.equal(body.applied, 0);
+    assert.equal(body.expiresInSeconds, null);
+  });
+
   test('POSITIVO: el admin puede cancelar una orden de MP ajena (flujo de soporte)', async () => {
     const { status } = await call('POST', `/api/orders/${FOREIGN_ORDER}/cancel`, { token: 'admin-token' });
     assert.equal(status, 200);

@@ -8,6 +8,7 @@ const {
   getTopProducts,
   getSalesGrowth,
   getPickupsToConfirm,
+  getDeliveriesToCoordinate,
 } = require('../controllers/insightsController');
 const { authMiddleware, adminMiddleware } = require('../middleware/authMiddleware');
 const { createRateLimit } = require('../middleware/rateLimit');
@@ -29,5 +30,6 @@ router.get('/pending-pickups', getPendingPickups);
 router.get('/top-products', getTopProducts);
 router.get('/sales-growth', getSalesGrowth);
 router.get('/pickups-to-confirm', getPickupsToConfirm);
+router.get('/deliveries-to-coordinate', getDeliveriesToCoordinate);
 
 module.exports = router;

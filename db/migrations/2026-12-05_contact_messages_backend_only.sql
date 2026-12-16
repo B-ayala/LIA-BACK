@@ -20,7 +20,11 @@
 --
 -- VUELTA ATRÁS
 --  GRANT INSERT, SELECT ON public.contact_messages TO anon, authenticated;
---  y recrear las policies contact_insert_public / contact_select_admin.
+--  CREATE POLICY contact_insert_public ON public.contact_messages
+--    FOR INSERT TO anon, authenticated WITH CHECK (true);
+--  CREATE POLICY contact_select_admin ON public.contact_messages
+--    FOR SELECT TO anon, authenticated USING (public.is_admin());
+--  (definiciones de 2026-08-09_rls_hardening.sql, sección 6)
 -- ============================================================================
 
 BEGIN;

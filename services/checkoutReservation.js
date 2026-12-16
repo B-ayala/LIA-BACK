@@ -93,6 +93,7 @@ const reserveLine = async (client, line, order) => {
     unitsConfig: evaluation.units,
     paymentMethod: order.paymentMethod,
     shippingMethod: order.shippingMethod,
+    delivery: order.delivery,
     mpExternalReference: order.purchaseId,
     orderNumber: order.orderNumber,
     idempotencyKey: order.idempotency ? buildRowKey(order.idempotency.key, order.idempotency.fingerprint, index) : null,
@@ -192,7 +193,7 @@ const replayAfterConflict = async (userId, idempotency, surcharge) => {
  *   productId?: string|null, size?: string}>}
  */
 const reserveOrders = async ({
-  buyerName, buyerEmail, userId, items, shippingMethod, paymentMethod, expectedTotal, idempotency = null,
+  buyerName, buyerEmail, userId, items, shippingMethod, paymentMethod, expectedTotal, idempotency = null, delivery = null,
 }) => {
   const shipping = resolveShippingCost(shippingMethod);
   if (!shipping.ok) {
@@ -206,6 +207,7 @@ const reserveOrders = async ({
     surcharge: shipping.cost,
     paymentMethod,
     shippingMethod,
+    delivery,
     expectedTotal,
     idempotency,
     purchaseId: paymentMethod === 'mp' ? crypto.randomUUID() : null,

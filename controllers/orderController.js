@@ -45,6 +45,7 @@ const checkoutInput = (req, body) => ({
   items: body.items,
   shippingMethod: body.shippingMethod,
   shippingCost: body.shippingCost,
+  delivery: body.delivery,
   // El total que el comprador vio y aceptó: no decide el cobro (lo calcula el servidor),
   // solo frena la compra si el precio cambió en el medio.
   expectedTotal: body.totalPrice,
@@ -67,6 +68,7 @@ const cartFingerprint = (input) => {
     items: input.items,
     shippingMethod: input.shippingMethod,
     shippingCost: input.shippingCost,
+    delivery: input.delivery,
     totalPrice: input.expectedTotal,
   });
   return sha256(payload);

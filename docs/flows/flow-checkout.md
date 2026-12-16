@@ -85,9 +85,14 @@ respuesta recordada en memoria y en `public.idempotency_keys` es solo un atajo.
 - **Email del comprador:** el de la cuenta autenticada (`req.user.email`, de Supabase Auth);
   el `buyerEmail` del body solo se usa de respaldo si la cuenta no tiene email (y se sigue
   validando por formato). `buyerName` sí viene del body.
-- **Costo de envío:** `local` 0, `correo` constante `CORREO_COST` (el `shippingCost` del body se
-  ignora). Solo existen esos dos métodos (whitelist con `Object.hasOwn`); cualquier otro valor,
-  incluido el retirado `moto`, -> 400 `INVALID_SHIPPING` antes de abrir la transacción.
+- **Costo de envío:** `local` 0 y `coordinar` 0 (el envío se arregla con el vendedor por
+  WhatsApp y se paga aparte, fuera de la web). El `shippingCost` del body se ignora. Solo existen
+  esos dos métodos (whitelist con `Object.hasOwn`); cualquier otro valor, incluidos los retirados
+  `moto` y `correo`, -> 400 `INVALID_SHIPPING` antes de abrir la transacción. Las ventas viejas con
+  `correo` quedan como historial (se siguen mostrando en el panel).
+- **Datos para coordinar el envío:** con `coordinar` el body trae `delivery` (`phone` 8+ dígitos y
+  hasta 20 caracteres, `locality` 2-80, `address` hasta 120 y `notes` hasta 300, opcionales). Falta
+  o formato inválido -> 400 `VALIDATION_ERROR` sin lock. Con otro método, `delivery` se descarta.
 - **Id de producto:** `productId` entero (`parseInt`); si no es entero -> 400 y no se
   reserva nada. Si el producto no existe -> 409 "No hay stock suficiente de ...".
 - **Dueño de la orden** (`isOrderOwner`): por `ventas.user_id` cuando existe; las filas
@@ -169,10 +174,32 @@ Ver "Idempotencia del checkout" arriba. Resumen operativo:
   - *Sí, ya envié el comprobante* → `origin='wa_confirmado'` (sigue `pendiente`). Desde ese
     momento la compra aparece en "Mis compras" con el aviso "Verificando tu comprobante", y pasa a
     `pagado` (con seguimiento de despacho), `cancelado` o `expirado` según lo que resuelva el admin.
-  - *Todavía no* → `origin='wa_sin_confirmar'` (sigue `pendiente`, stock retenido).
-  - *No, cancelar* → `origin='wa_abandonado'` + `'cancelado'` + stock restaurado.
-  Es best-effort: si falla, el sweep de 5 h expira la orden igual. Idempotente (solo
-  actúa sobre órdenes `transfer` que sigan `pendiente`).
+  - *Todavía no* → `origin='wa_sin_confirmar'` (sigue `pendiente`, stock retenido). La respuesta
+    trae `expiresInSeconds` (= `created_at` de la línea más antigua + 5 h − ahora, el mismo
+    vencimiento que usa el sweep) y el modal muestra "Tenés X para realizar el pago y enviar el
+    comprobante" con la hora límite. Si no queda nada pendiente (`applied: 0` o plazo en 0), muestra
+    "Tu reserva ya no está activa".
+  - *No, cancelar* → pide confirmación ("¿Estás seguro de que querés salir? …"); solo si el usuario
+    confirma: `origin='wa_abandonado'` + `'cancelado'` + stock restaurado.
+  - *X / Escape / clic afuera* → misma confirmación que "No, cancelar". Rechazarla vuelve a la
+    pregunta; cerrar la pestaña o salir del checkout sin confirmar **no** libera nada.
+  La reserva nunca se libera por cerrar el modal: solo con confirmación explícita o al vencer las
+  5 h (sweep cada 60 s). Es best-effort: si el POST falla, el modal muestra el error y deja
+  reintentar; la orden igual vence a las 5 h. Idempotente (solo actúa sobre órdenes `transfer` que
+  sigan `pendiente`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> ask: vuelve de WhatsApp
+  ask --> [*]: "Sí, ya envié" (wa_confirmado)
+  ask --> deadline: "Todavía no" + plazo vigente
+  ask --> inactive: "Todavía no" + nada pendiente
+  ask --> confirmCancel: "No, cancelar" / X / Esc / clic afuera
+  confirmCancel --> ask: "No, mantener" / X / Esc
+  confirmCancel --> [*]: "Sí, liberar" (wa_abandonado + stock)
+  deadline --> [*]: "Entendido" / X (reserva sigue)
+  inactive --> [*]: "Volver a la tienda"
+```
 - **Usuario vuelve sin pagar (failure):** CheckoutResult llama
   `POST /api/orders/mp-cancel { orderIds, purchaseRef }`: `orderIds` son los ids de venta guardados
   en la pestaña (puede ir vacío si volvió en otra pestaña) y `purchaseRef` es la `external_reference`
@@ -330,7 +357,9 @@ sequenceDiagram
   pero no se usan para cobrar), nombre del comprador, envío, header `Idempotency-Key`.
 - **Persistencia:** `public.ventas` (una fila por producto; el costo de envío se
   suma a la primera línea; `user_id`, `mp_external_reference`), `public.productos.stock`,
-  `public.idempotency_keys` (respuestas `201` por `Idempotency-Key`).
+  `public.idempotency_keys` (respuestas `201` por `Idempotency-Key`). Con envío `coordinar`, cada línea guarda
+  `delivery_phone`, `delivery_locality`, `delivery_address` y `delivery_notes` (la base exige
+  teléfono y localidad para esas ventas: `ventas_coordinar_requires_contact`).
 - **Estados de `payment_status`:** `pendiente → pagado | cancelado | expirado`
   (`fallido` no lo escribe ningún código; la base lo rechaza con `ventas_payment_status_check`).
 - **Stock por talle:** `productos.variants[].stockByOption` lo valida y descuenta el backend en

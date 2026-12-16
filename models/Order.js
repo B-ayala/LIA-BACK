@@ -21,6 +21,18 @@ const CHECKOUT_LOCK_NAMESPACE = 7301;
 
 const byProductId = (a, b) => (Number(a.product_id) || 0) - (Number(b.product_id) || 0);
 
+/** Columnas opcionales del INSERT de una venta: solo las que traen valor. */
+const optionalInsertColumns = (row) => {
+  const delivery = row.delivery || null;
+  return [
+    ['idempotency_key', row.idempotencyKey],
+    ['delivery_phone', delivery && delivery.phone],
+    ['delivery_locality', delivery && delivery.locality],
+    ['delivery_address', delivery && delivery.address],
+    ['delivery_notes', delivery && delivery.notes],
+  ].filter(([, value]) => value);
+};
+
 class Order {
   /**
    * Compras de un usuario para "Mis compras", más recientes primero, paginadas: las pagadas
@@ -205,38 +217,36 @@ class Order {
   }
 
   /**
-   * Inserta una línea de venta pendiente y devuelve su id. `idempotency_key` solo viaja en el INSERT
-   * cuando hay key: sin header el statement es el de siempre y no depende de la columna (script
-   * 2026-10-06_idempotency_key.sql). Un 23505 del índice único lo resuelve el caller.
+   * Inserta una línea de venta pendiente y devuelve su id. Las columnas opcionales (`idempotency_key`,
+   * datos de entrega) solo viajan en el INSERT cuando tienen valor: sin ellas el statement es el de
+   * siempre y no depende de los scripts 2026-10-06_idempotency_key.sql / 2026-12-08_ventas_delivery_contact.sql.
+   * Un 23505 del índice único lo resuelve el caller.
    */
   static async insertPending(client, row) {
-    const values = [
-      row.buyerName || null,
-      row.buyerEmail || null,
-      row.userId || null,
-      row.productId,
-      row.productName,
-      row.productImage || null,
-      row.quantity,
-      row.unitPrice,
-      row.totalPrice,
-      JSON.stringify(row.unitsConfig || []),
-      row.paymentMethod,
-      row.shippingMethod || null,
-      row.mpExternalReference || null,
-      row.orderNumber ?? null,
+    const columns = [
+      ['buyer_name', row.buyerName || null],
+      ['buyer_email', row.buyerEmail || null],
+      ['user_id', row.userId || null],
+      ['product_id', row.productId],
+      ['product_name', row.productName],
+      ['product_image', row.productImage || null],
+      ['quantity', row.quantity],
+      ['unit_price', row.unitPrice],
+      ['total_price', row.totalPrice],
+      ['units_config', JSON.stringify(row.unitsConfig || [])],
+      ['payment_method', row.paymentMethod],
+      ['shipping_method', row.shippingMethod || null],
+      ['mp_external_reference', row.mpExternalReference || null],
+      ['order_number', row.orderNumber ?? null],
+      ...optionalInsertColumns(row),
     ];
-    if (row.idempotencyKey) values.push(row.idempotencyKey);
-    const keyColumn = row.idempotencyKey ? ', idempotency_key' : '';
-    const keyValue = row.idempotencyKey ? ', $15' : '';
+    const names = columns.map(([name]) => name);
+    const placeholders = columns.map((_, index) => `$${index + 1}`);
     const result = await client.query(
-      `INSERT INTO public.ventas
-        (buyer_name, buyer_email, user_id, product_id, product_name, product_image,
-         quantity, unit_price, total_price, units_config,
-         payment_method, payment_status, shipping_method, mp_external_reference, order_number${keyColumn})
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pendiente', $12, $13, $14${keyValue})
+      `INSERT INTO public.ventas (${names.join(', ')}, payment_status)
+       VALUES (${placeholders.join(', ')}, 'pendiente')
        RETURNING id`,
-      values
+      columns.map(([, value]) => value)
     );
     return result.rows[0].id;
   }

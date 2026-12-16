@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+- `GET /api/admin/insights/deliveries-to-coordinate` (solo admin): ventas pagadas con envío `coordinar` sin despachar, con WhatsApp, localidad y dirección del comprador; acción de fila `contact-whatsapp`.
+- Método de envío `coordinar` ("Coordinar con el vendedor", costo 0 en la web: se arregla y paga aparte). Exige `delivery { phone, locality, address?, notes? }` validado en el borde y lo guarda en `ventas.delivery_*`. Requiere el script SQL `2026-12-08_ventas_delivery_contact.sql` antes del deploy.
+- `POST /api/orders/nudge` devuelve `expiresInSeconds`: segundos hasta que el sweep libere la reserva de la transferencia (mismo vencimiento de 5 h; `null` si no queda nada pendiente o con `abandonado`).
+- `GET /api/withdrawals/mine` (con login): arrepentimientos del usuario por el email verificado del token, con código, estado, fechas y compras vinculadas. No devuelve nota interna, marca de revisión ni el texto libre. Límite 30/min.
+
+### Removed
+- Correo Argentino: `correo` ya no es un método de envío válido (400 `INVALID_SHIPPING` aunque se mande directo a la API) y se quitó `GET /api/shipping` (cotización por código postal), que solo servía para Correo. Las ventas viejas con `correo` no cambian.
+
 ### Fixed (auditoría juez 2026-12-05)
 - N-001: volver de Mercado Pago sin pagar libera de verdad la reserva. `POST /api/orders/mp-cancel` acepta `{ orderIds, purchaseRef }` (uuids; al menos uno) además del array suelto, busca por `mp_external_reference` cuando llega la referencia de la compra y responde `outcome: 'not_found'` si no encuentra ventas del usuario (antes "liberaba" nada y el stock quedaba retenido 15 min).
 - S-001: `/api/auth/login` y `/api/auth/refresh` responden 503 `AUTH_UNAVAILABLE` con `Retry-After` si Supabase Auth falla (429/5xx/timeout) en vez de 401; solo una contraseña incorrecta suma al bloqueo por intentos.

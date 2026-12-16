@@ -35,7 +35,6 @@ const pool = installFakeDatabase((sql, params) => {
 const User = require(abs('models/User.js'));
 const { createTransferOrder } = require(abs('controllers/orderController.js'));
 const { resolvePaymentUnitPrice } = require(abs('utils/checkoutRules.js'));
-const { CORREO_COST } = require(abs('controllers/shippingController.js'));
 
 User.getPurchasePermission = async () => ({ allowed: true });
 
@@ -58,7 +57,7 @@ let uniqueCart = 0;
 const matchingTotal = (body) => {
   const units = body.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
   const unitPrice = product ? resolvePaymentUnitPrice(product, 'transfer') : 1;
-  return unitPrice * units + (body.shippingMethod === 'correo' ? CORREO_COST : 0);
+  return unitPrice * units;
 };
 
 // Cada llamada usa un carrito distinto: evita que el single-flight de checkout colapse requests de tests distintos.
@@ -103,10 +102,12 @@ describe('El servidor decide el importe (prueba 4)', () => {
     assert.equal(insertedRow().params[7], 8000);
   });
 
-  test('NEGATIVO: el costo de envío de correo lo fija el servidor, no el body', async () => {
-    const res = await placeTransfer(validBody({ body: { shippingMethod: 'correo', shippingCost: 0 } }));
+  test('NEGATIVO: el costo de envío lo fija el servidor, no el body (coordinar cobra 0 aunque el body mande otro)', async () => {
+    const res = await placeTransfer(validBody({ body: {
+      shippingMethod: 'coordinar', shippingCost: 999, delivery: { phone: '11 2345-6789', locality: 'Haedo' },
+    } }));
     assert.equal(res.statusCode, 201);
-    assert.equal(insertedRow().params[8], 10000 + 4400);
+    assert.equal(insertedRow().params[8], 10000);
   });
 
   test('POSITIVO: la compra legítima registra una venta pendiente con los datos de la base', async () => {

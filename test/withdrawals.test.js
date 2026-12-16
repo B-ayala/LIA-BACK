@@ -164,3 +164,34 @@ test('un error de base responde 500 genérico sin detalles internos', async () =
     pool.query = original;
   }
 });
+
+describe('GET /api/withdrawals/mine (cliente logueado)', () => {
+  const ownQuery = () => pool.queries.find((query) => query.sql.includes('WHERE lower(w.email) = $1'));
+
+  test('sin token: 401 y no consulta la base', async () => {
+    const response = await call('/api/withdrawals/mine');
+    assert.equal(response.status, 401);
+    assert.equal(ownQuery(), undefined);
+  });
+
+  test('filtra por el email del token, ignorando el que venga en el query', async () => {
+    const response = await call(`/api/withdrawals/mine?email=${BUYER_EMAIL}`, { token: 'user-token' });
+    assert.equal(response.status, 200);
+    assert.equal(ownQuery().params[0], USER.email);
+  });
+
+  test('no pide nota interna, marca de revisión ni texto libre', async () => {
+    await call('/api/withdrawals/mine', { token: 'user-token' });
+    const { sql } = ownQuery();
+    for (const column of ['admin_note', 'needs_review', 'description', 'w.name', 'w.email,']) {
+      assert.equal(sql.includes(column), false, `no debería seleccionar ${column}`);
+    }
+  });
+
+  test('un usuario común puede verlas (no requiere admin)', async () => {
+    const response = await call('/api/withdrawals/mine', { token: 'user-token' });
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.ok(Array.isArray(body.data));
+  });
+});

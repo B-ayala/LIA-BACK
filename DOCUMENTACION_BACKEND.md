@@ -16,7 +16,6 @@ directo vía `pg`, no vía el SDK de Supabase). Expone seis áreas bajo el prefi
 - **`/api/products`** — CRUD de productos (lectura pública, escritura solo admin).
 - **`/api/orders`** — checkout completo: preferencia de Mercado Pago, órdenes por transferencia,
   cancelación, confirmación de pago, webhook de MP y expiración de pendientes.
-- **`/api/shipping`** — cotización de envío por código postal.
 - **`/api/admin/insights`** — analítica del asistente del panel admin (solo admin).
 - **`/api/cloudinary`** — firma de uploads y gestión de imágenes/carpetas vía Admin API de Cloudinary.
 
@@ -71,7 +70,6 @@ lia-store/
 │   ├── userRoutes.js          # /api/users            (login con el límite más estricto)
 │   ├── productRoutes.js       # /api/products         (lectura pública cacheable; escritura admin)
 │   ├── orderRoutes.js         # /api/orders           (checkout, webhook, nudge; todo no-store)
-│   ├── shippingRoutes.js      # /api/shipping         (tarifa plana, cacheable 5 min)
 │   ├── insightsRoutes.js      # /api/admin/insights   (solo admin)
 │   └── cloudinaryRoutes.js    # /api/cloudinary
 │
@@ -82,7 +80,6 @@ lia-store/
 │   ├── orderCancellationController.js # /:id/cancel, mp-cancel, nudge
 │   ├── transferOrderController.js     # confirm / cancel / confirm-late de transferencias (admin)
 │   ├── insightsController.js   # analítica del asistente admin (cacheada 60 s)
-│   ├── shippingController.js   # cotización por código postal
 │   └── cloudinaryController.js # firma SHA1, delete, getImages, getConfig, folders
 │
 ├── models/                    # Acceso a datos (SQL parametrizado)
@@ -251,7 +248,7 @@ No hay DELETE: se desactiva con `active: false`. El catálogo se usa desde la gu
 | POST | `/api/orders/mp-confirm` | **Bearer** | Confirma el pago verificándolo contra la API de MP (no confía en la URL de retorno) y **compara el monto acreditado** con el total de las órdenes: si no coincide, **409 `AMOUNT_MISMATCH`** y las ventas quedan `review_reason='amount_mismatch'`. `orders_paid` = ventas realmente pasadas a `pagado` en esta llamada (0 si ya estaban pagadas). **Solo salda pagos de compras propias**: si alguna venta del `external_reference` del pago no es del usuario (mismo email que el comprador) ni de un admin → **403 `FORBIDDEN`** y no se salda nada (IDOR). |
 | POST | `/api/orders/mp-cancel` | **Bearer** | Body `{ orderIds?: string[], purchaseRef?: string }` (uuids; `orderIds` 0..50, `purchaseRef` = la `external_reference` de MP, es decir el id de compra; al menos uno; el array suelto del formato anterior se sigue aceptando; si no → **400 `INVALID_ORDER_IDS`** sin tocar la base). Junta las ventas por id y por `mp_external_reference` y consulta a MP **una vez por compra** antes de abrir la transacción. `200 { success: true, outcome }` con `outcome` ∈ `released` (canceló y devolvió stock, o ya estaba cancelada/expirada) · `held` (pago en curso o MP no respondió: no cancela) · `paid` (pago aprobado: se salda, no cancela) · `not_found` (ninguna venta con esos datos: no hace nada); agregado con precedencia `paid > held > released`. Alguna venta ajena (y no admin) → **403 `FORBIDDEN`** sin tocar nada. Rate limit de mutaciones. |
 | GET | `/api/orders/user?email=` | **Bearer** | Compras del usuario: `pagado` + transferencias con comprobante avisado (`origin='wa_confirmado'`, cualquier `payment_status`). Solo el dueño o un admin (ajeno → **403**). |
-| POST | `/api/orders/nudge` | **Bearer** | Registra el recordatorio de pago pendiente. `orderIds` deben ser uuids (si no → **400 `INVALID_ORDER_IDS`**). |
+| POST | `/api/orders/nudge` | **Bearer** | Body `{ orderIds, response }` (`confirmado` · `sin_confirmar` · `abandonado`). Escribe `ventas.origin` en las transferencias `pendiente` propias (o de admin); `abandonado` además cancela y devuelve stock. `200 { applied, expiresInSeconds }`: `expiresInSeconds` = segundos hasta que el sweep libere la reserva (`null` con `abandonado` o si no quedó nada pendiente). `orderIds` deben ser uuids (si no → **400 `INVALID_ORDER_IDS`**). |
 | POST | `/api/orders/:id/cancel` | **Bearer** | Cancela una orden propia y restaura stock, total y por talle (ajena → **403**, inexistente → **404**, no MP → **409**). Antes consulta a MP sin retener conexión del pool: pago aprobado → se salda y **409**; pago en curso → `200 { released: false }` sin cancelar. |
 | PATCH | `/api/orders/:id/confirm-transfer` | **Bearer + admin** | Confirma la transferencia → `pagado` (no re-descuenta stock). Ya resuelta → **409**. |
 | PATCH | `/api/orders/:id/cancel-transfer` | **Bearer + admin** | Cancela la transferencia → `cancelado` + stock restaurado. |
@@ -280,9 +277,12 @@ sea menor (`resolvePaymentUnitPrice`, espejo de `getTransferUnitPrice` del front
 siempre cobra el precio de lista. El medio lo define la ruta, no un campo del body. El
 `totalPrice` del body no decide el cobro: solo se compara con el total calculado y, si difiere en
 un solo centavo, responde 409 `PRICE_CHANGED`. Los precios con descuento se redondean a centavos. El costo de envío lo impone el
-servidor desde la tarifa de `shippingController` (`local` 0, `correo` `CORREO_COST`); el método de
-envío es una whitelist estricta (`Object.hasOwn`) y cualquier otro valor responde 400
-`INVALID_SHIPPING`. El body se valida con Zod strict (`schemas/checkoutSchema.js`) antes de tomar locks. Un ítem sin `productId` se rechaza con 400: sin producto no hay precio verificable.
+servidor (`SHIPPING_COSTS` en `utils/checkoutRules.js`: `local` 0, `coordinar` 0: el envío se
+arregla con el vendedor y se paga aparte); el método de envío es una whitelist estricta
+(`Object.hasOwn`) y cualquier otro valor —incluidos los retirados `moto` y `correo`— responde 400
+`INVALID_SHIPPING`. Con `coordinar` el body debe traer `delivery { phone, locality, address?, notes? }`
+(validado en el borde; si falta, 400 `VALIDATION_ERROR`) y se guarda en `ventas.delivery_*`
+(script `2026-12-08_ventas_delivery_contact.sql`); con otro método `delivery` se descarta. El body se valida con Zod strict (`schemas/checkoutSchema.js`) antes de tomar locks. Un ítem sin `productId` se rechaza con 400: sin producto no hay precio verificable.
 También salen de la base **el nombre y la imagen** de la venta y del ítem de MP (`productos.name` y
 la primera de `images`, o `image_url`); `productName`/`productImage` del body se ignoran. La
 selección de variantes (`unitsConfig`) se valida contra las variantes reales y se guarda saneada
@@ -298,10 +298,9 @@ pendientes vencidas (MP 15 min tras consultar a MP, con retención de hasta 24 h
 curso; transferencia 5 h) y restaura stock; cada 15 min concilia compras MP cerradas de las últimas
 48 h por si MP acreditó un pago tarde. Detalle del flujo en `docs/flows/flow-checkout.md`.
 
-### 5.4 Envíos — `/api/shipping` (`shippingRoutes.js` → `shippingController.js`)
-| Método | Ruta | Auth | Descripción |
-|---|---|---|---|
-| GET | `/api/shipping?postalCode=` | pública | Cotización por código postal. Cacheable 5 min (`publicCache(300)`), rate limit 120/min. |
+### 5.4 Envíos
+No hay endpoint de envíos: se quitó `/api/shipping` (cotización de Correo Argentino) junto con
+Correo. Las formas de entrega y su costo viven en el checkout (§5.3).
 
 ### 5.5 Analítica admin — `/api/admin/insights` (`insightsRoutes.js` → `insightsController.js`)
 Todo el router es **Bearer + admin**, `no-store`, rate limit 60/min y con caché en memoria de 60 s.
@@ -316,6 +315,7 @@ Respuesta uniforme `{ success, insight }`.
 | GET | `/top-products` | Top de unidades vendidas del mes vs. mes anterior. |
 | GET | `/sales-growth` | Productos con mayor crecimiento vs. mes anterior. |
 | GET | `/pickups-to-confirm` | Retiros en local pagados, pendientes de entrega. |
+| GET | `/deliveries-to-coordinate` | Ventas pagadas con envío `coordinar` sin despachar, con WhatsApp, localidad y dirección del comprador. |
 
 ### 5.6 Cloudinary — `/api/cloudinary` (`cloudinaryRoutes.js` → `cloudinaryController.js`)
 | Método | Ruta | Auth | Descripción |

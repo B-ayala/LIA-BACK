@@ -93,12 +93,12 @@ test('precio no positivo → PRODUCT_UNAVAILABLE 409', () => {
   assert.deepEqual([result.status, result.code], [409, CHECKOUT_ERROR.productUnavailable]);
 });
 
-test('envío: solo local y correo existen; cualquier otro valor (incluido el retirado "moto") se rechaza', () => {
-  for (const method of ['drone', 'moto', 'constructor', '__proto__', 'toString', '', undefined, null, 5, ['local']]) {
+test('envío: solo local y coordinar existen; cualquier otro valor (incluidos los retirados "moto" y "correo") se rechaza', () => {
+  for (const method of ['drone', 'moto', 'correo', 'constructor', '__proto__', 'toString', '', undefined, null, 5, ['local']]) {
     assert.equal(resolveShippingCost(method).ok, false, String(method));
   }
   assert.deepEqual(resolveShippingCost('local'), { ok: true, cost: 0 });
-  assert.equal(resolveShippingCost('correo').ok, true);
+  assert.deepEqual(resolveShippingCost('coordinar'), { ok: true, cost: 0 });
 });
 
 test('unitsConfig: producto sin variantes guarda [] aunque el body traiga basura', () => {
