@@ -2,13 +2,11 @@ const Order = require('../models/Order');
 const logger = require('../utils/logger');
 const { flushAvailabilityChange } = require('../utils/catalogInvalidation');
 const { sendError } = require('../utils/httpResponses');
-const { isUuid } = require('../utils/uuid');
+const { isUuid, parseOrderIds } = require('../utils/uuid');
 const { isOrderOwnerOrAdmin } = require('../utils/orderAccess');
 const { withTransaction } = require('../utils/transaction');
 const { cancelMpOrder, cancelMpPurchases } = require('../services/mpCancellation');
 const { secondsUntilTransferExpiry } = require('../utils/transferDeadline');
-
-const MAX_ORDER_IDS = 50;
 
 // Respuestas del nudge "¿al final comprás?" (checkout transferencia) → valor de
 // `origin` en ventas. 'abandonado' además cancela la orden y devuelve el stock.
@@ -16,13 +14,6 @@ const NUDGE_ORIGIN = {
   confirmado: 'wa_confirmado',
   sin_confirmar: 'wa_sin_confirmar',
   abandonado: 'wa_abandonado',
-};
-
-/** Lista de 1..50 uuids sin repetir, o null si el body no cumple. */
-const parseOrderIds = (raw) => {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_ORDER_IDS) return null;
-  if (!raw.every(isUuid)) return null;
-  return [...new Set(raw.map((id) => id.toLowerCase()))];
 };
 
 const INVALID_ORDER_IDS_MESSAGE = 'Lista de órdenes inválida';

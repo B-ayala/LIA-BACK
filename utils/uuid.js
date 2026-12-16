@@ -7,4 +7,13 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 const isUuid = (value) => typeof value === 'string' && UUID_PATTERN.test(value);
 
-module.exports = { isUuid };
+const MAX_ORDER_IDS = 50;
+
+/** Lista de 1..50 uuids sin repetir (en minúsculas), o null si el body no cumple. */
+const parseOrderIds = (raw) => {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_ORDER_IDS) return null;
+  if (!raw.every(isUuid)) return null;
+  return [...new Set(raw.map((id) => id.toLowerCase()))];
+};
+
+module.exports = { isUuid, parseOrderIds };

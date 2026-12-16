@@ -8,6 +8,7 @@ const {
   mpWebhook,
 } = require('../controllers/orderController');
 const { cancelOrder, cancelMpOrders, recordNudge } = require('../controllers/orderCancellationController');
+const { getTransferStatus } = require('../controllers/transferStatusController');
 const {
   confirmTransfer,
   cancelTransfer,
@@ -55,6 +56,7 @@ router.post('/mp-confirm', orderMutationLimit, authMiddleware, mpLookupUserLimit
 router.post('/mp-cancel', orderMutationLimit, authMiddleware, mpLookupUserLimit, cancelMpOrders);
 router.get('/user', orderMutationLimit, authMiddleware, getUserOrders);
 router.post('/nudge', orderMutationLimit, authMiddleware, recordNudge);
+router.post('/transfer-status', orderMutationLimit, authMiddleware, getTransferStatus);
 router.post('/:id/cancel', orderMutationLimit, authMiddleware, mpLookupUserLimit, cancelOrder);
 
 // ─── Solo admin ───

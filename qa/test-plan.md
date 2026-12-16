@@ -2213,3 +2213,16 @@ Caso: asistente "Envíos a coordinar" sin sesión / con usuario común
 Tipo: security
 Esperado: 401 / 403.
 Resultado: OK (2026-12-08, test/insights-coordinated.test.js y `server.js` completo con base simulada)
+
+ID: TC-531
+Caso: `POST /api/orders/transfer-status` sobre un pedido propio por transferencia
+Tipo: happy
+Pasos: 1. Pendiente en plazo. 2. Confirmado por el admin. 3. Cancelado / expirado / vencido por tiempo (sweep sin correr).
+Esperado: 1. `{ status: 'pending', expiresInSeconds > 0 }`. 2. `paid`. 3. `closed`, `expiresInSeconds: null`. Solo lectura: ningún UPDATE.
+Resultado: OK (2026-12-16, test/transfer-status.test.js con base simulada)
+
+ID: TC-532
+Caso: `transfer-status` con orden ajena, sin sesión o ids inválidos
+Tipo: security
+Esperado: orden ajena → 200 `closed` (igual que inexistente, no revela su estado); sin token → 401; ids que no son uuid, lista vacía o sin body → 400 `INVALID_ORDER_IDS` sin consultar la base.
+Resultado: OK (2026-12-16, test/transfer-status.test.js con base simulada)
